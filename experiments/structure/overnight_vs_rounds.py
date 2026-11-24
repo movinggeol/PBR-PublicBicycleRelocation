@@ -151,7 +151,9 @@ def run_case(bc, step1, solver, net, st_info, period, seed, checked):
                  "stockout_eve": eo.sum() / denom, "saturation_eve": es.sum() / denom,
                  "moved": int(stats["bikes_done"]), "km": float(stats["km"]), "trips": int(stats["vehicles"]),
                  "max_min": float(stats["max_min"]), "over": int(stats["over"]), "cand_n": int(len(base)),
-                 "shortfall": shortfall * days, "overfill": overfill * days, "plan_sec": a_sec})
+                 # merged는 (대여소, 날) 행이라 합이 이미 그 달 모든 날의 합이다(B의 run_day와 같은 단위).
+                 # 2026-11-24 첫 실행은 여기에 일수를 한 번 더 곱했다(찍기만 열, 판정과 무관). 고친 뒤 다시 돌렸다
+                 "shortfall": shortfall, "overfill": overfill, "plan_sec": a_sec})
 
     # B: 71장 정책 M 그대로(05 → 10 → 15 → 20 → 24)
     t0 = time.time()
