@@ -3,6 +3,7 @@
 refs.py는 한글 프로그램 없이 도는 순수 계산이라 따로 시험한다.
 """
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -36,3 +37,18 @@ def test_곱셈_기호는_이름으로_세지_않는다(refs):
     r = refs.Refs()
     text = "19개월 × 시드 셋(2026)"
     assert r.cite(text) == text
+
+
+def test_참고문헌의_모든_항목이_한글_변환_목록에_있다(refs):
+    """🔴 회귀(1.26.456) — 참고문헌.md에 세 편(임동순 2016 · Kim 외 2016 · Liang 외 2024)을 더하면서 refs.ENTRIES는 고치지 않아,
+    한글 파일에서 그 인용이 번호 없이 글자로 남고 참고문헌 목록에서도 빠졌다(정합성 검사는 .md끼리만 보므로 통과했다).
+    """
+    spec = importlib.util.spec_from_file_location("checker_for_refs", ROOT / "tools" / "check_consistency.py")
+    checker = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = checker  # dataclass가 자기 모듈을 찾으므로 먼저 등록한다
+    spec.loader.exec_module(checker)
+    text = (ROOT / "docs" / "연구" / "논문" / "참고문헌.md").read_text(encoding="utf-8")
+    wanted = {(checker._surnames(authors)[0], int(year))
+              for authors, year, _ in checker._ref_entries(text) if year}
+    missing = sorted(wanted - set(refs.ENTRIES))
+    assert missing == [], f"refs.ENTRIES에 없는 참고문헌: {missing}"
