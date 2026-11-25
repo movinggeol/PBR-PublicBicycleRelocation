@@ -1111,6 +1111,24 @@ def check_em_dash() -> list[str]:
     return problems
 
 
+def check_control_chars() -> list[str]:
+    """원고 파일에 탭 등 제어 문자가 섞이지 않았는지 본다 (1.26.459).
+
+    스크립트로 원고를 고치며 `\\times`의 `\\t`가 탭 문자로 바뀌어 6.7절의 p값이 '3.8 (탭)imes'로 깨진 채
+    커밋됐다. 원고 문법에서 탭과 줄바꿈 밖의 제어 문자는 쓰이지 않으므로 모두 걸러 낸다.
+    """
+    problems: list[str] = []
+    for path in sorted((ROOT / MANUSCRIPT_DIR).glob("*.md")):
+        rel = path.relative_to(ROOT).as_posix()
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            bad = sorted({f"U+{ord(c):04X}" for c in line if ord(c) < 0x20 or ord(c) == 0x7F})
+            if bad:
+                problems.append(
+                    f"[제어문자] {rel}:{lineno}: 원고에 제어 문자({', '.join(bad)})가 있습니다. "
+                    f"'\\t' · '\\b' 같은 백슬래시 표기가 스크립트에서 풀렸는지 확인\n      {line.strip()[:110]}")
+    return problems
+
+
 CHECKS = {
     "값": check_values,
     "링크": check_links,
@@ -1124,6 +1142,7 @@ CHECKS = {
     "인용": check_citations,
     "부록": check_appendix_code,
     "줄표": check_em_dash,
+    "제어문자": check_control_chars,
 }
 
 
