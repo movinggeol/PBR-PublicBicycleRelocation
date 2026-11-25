@@ -129,6 +129,7 @@ def run_case(bc, step1, solver, net, st_info, period, seed, checked):
     # B0
     check_roll(bc, merged, stock0, cap, DAY_HOURS, checked)
     out, sat, end = roll(merged, stock0, cap, DAY_HOURS)
+    b0_out, b0_sat = out.copy(), sat.copy()
     eo, es, _ = roll(merged, end, cap, EVE_HOURS)
     rows.append({**common, "arm": "B0", "stockout": out.sum() / denom, "saturation": sat.sum() / denom,
                  "stockout_eve": eo.sum() / denom, "saturation_eve": es.sum() / denom,
@@ -155,10 +156,43 @@ def run_case(bc, step1, solver, net, st_info, period, seed, checked):
                  # 2026-11-24 첫 실행은 여기에 일수를 한 번 더 곱했다(찍기만 열, 판정과 무관). 고친 뒤 다시 돌렸다
                  "shortfall": shortfall, "overfill": overfill, "plan_sec": a_sec})
 
-    # B: 71장 정책 M 그대로(05 → 10 → 15 → 20 → 24)
+    a_out, a_sat = out.copy(), sat.copy()
+    a_cand = set(base["station_id"]) if not base.empty else set()
+
+    # B: 71장 정책 M 그대로(05 → 10 → 15 → 20 → 24).
+    # 덧붙임(2026-11-25, 사용자 요청 '합집합으로 다시 돌려 봐'): 재배치 대상 합집합 모집단을 내려고 run_day 안의
+    # 작업 대상과 집행 증감을 가로채 담는다. run_day의 계산은 바꾸지 않는다(담기만 한다).
+    captured = {"cand": [], "delta": []}
+    orig_build, orig_delta = bc.build_candidates, bc.executed_delta
+
+    def keep_build(*a, **k):
+        got = orig_build(*a, **k)
+        captured["cand"].append(got)
+        return got
+
+    def keep_delta(routes):
+        got = orig_delta(routes)
+        captured["delta"].append(got)
+        return got
+
     t0 = time.time()
-    recs = mp.run_day(bc, step1, solver, net, st_info, seed, "M", period, checked)
+    bc.build_candidates, bc.executed_delta = keep_build, keep_delta
+    try:
+        recs = mp.run_day(bc, step1, solver, net, st_info, seed, "M", period, checked)
+    finally:
+        bc.build_candidates, bc.executed_delta = orig_build, orig_delta
     b_sec = time.time() - t0
+    if len(captured["cand"]) != len(mp.ROUNDS) or len(captured["delta"]) != len(mp.ROUNDS):
+        raise SystemExit("run_day가 회차마다 작업 대상 · 집행 증감을 한 번씩 부르지 않았다")
+    # B의 앞 세 회차를 같은 규칙으로 다시 굴려 행별 결품 · 포화를 얻는다(합이 run_day와 같아야 한다)
+    day_stock = stock0.copy()
+    b_out = np.zeros(len(merged), dtype=int)
+    b_sat = np.zeros(len(merged), dtype=int)
+    for i, duration in enumerate(DAY_ROUNDS):
+        start_b = day_stock + merged["station_id"].map(captured["delta"][i]).fillna(0).astype(float)
+        o, s_, day_stock = roll(merged, start_b, cap, duration_hours(duration))
+        b_out, b_sat = b_out + o, b_sat + s_
+    b_cand = set().union(*(set(c["station_id"]) for c in captured["cand"][:len(DAY_ROUNDS)] if not c.empty))
     by = {r["round"]: r for r in recs}
     if by[mp.ROUNDS[0]]["stations"] != stations or by[mp.ROUNDS[0]]["days"] != days:
         raise SystemExit("B의 모집단이 A · B0와 다르다")
@@ -175,6 +209,18 @@ def run_case(bc, step1, solver, net, st_info, period, seed, checked):
                  "moved_r20": eve["moved"], "km_r20": eve["km"], "trips_r20": eve["vehicles"],
                  "max_min_r20": eve["max_min"], "plan_sec": b_sec,
                  **{f"moved_{d}": by[d]["moved"] for d in DAY_ROUNDS}})
+    if int(b_out.sum()) != int(sum(r["stockout_h"] for r in day)) or int(b_sat.sum()) != int(sum(r["saturated_h"] for r in day)):
+        raise SystemExit("B를 다시 굴린 결품 · 포화가 run_day 합과 다르다")
+
+    # 덧붙임(2026-11-25, 찍기만): 재배치 대상 합집합(A의 대상 ∪ B 앞 세 회차의 대상) 위의 05 ~ 20시 결품 · 포화
+    union = a_cand | b_cand
+    mask = merged["station_id"].isin(union).to_numpy()
+    n_u = int(merged.loc[mask, "station_id"].nunique())
+    denom_u = max(n_u * days, 1)
+    extra = {"union_n": n_u, "union_a_only": len(a_cand - b_cand), "union_b_only": len(b_cand - a_cand),
+             "union_both": len(a_cand & b_cand)}
+    for row, (o, s_) in zip(rows, ((b0_out, b0_sat), (a_out, a_sat), (b_out, b_sat))):
+        row.update(extra, stockout_u=o[mask].sum() / denom_u, saturation_u=s_[mask].sum() / denom_u)
     return rows
 
 
@@ -257,6 +303,23 @@ def summarize(frame: pd.DataFrame) -> dict:
     for arm in ("A", "B"):
         x = frame[frame["arm"] == arm]["stockout"].mean()
         print(f"  B0 대비 결품 감소: {arm} {b0 - x:.4f}h ({(b0 - x) / b0 * 100:.1f}%)")
+
+    if "stockout_u" in frame.columns:
+        u = frame.drop_duplicates(["period", "seed"])
+        print(f"\n덧붙임(찍기만, 2026-11-25): 재배치 대상 합집합 모집단 · 사례당 {u['union_n'].min()} ~ {u['union_n'].max()}곳 "
+              f"(평균 {u['union_n'].mean():.1f} · A만 {u['union_a_only'].mean():.1f} · B만 {u['union_b_only'].mean():.1f} · "
+              f"둘 다 {u['union_both'].mean():.1f})")
+        gu = frame.groupby("arm")[["stockout_u", "saturation_u"]].mean().reindex(list(ARMS))
+        print(gu.round(4).to_string())
+        b0u = gu.loc["B0", "stockout_u"]
+        for arm in ("A", "B"):
+            x = gu.loc[arm, "stockout_u"]
+            print(f"  B0 대비 결품 감소: {arm} {b0u - x:.4f}h ({(b0u - x) / b0u * 100:.1f}%)")
+        for col, name in (("stockout_u", "결품"), ("saturation_u", "포화")):
+            dd = paired(frame, col)
+            m = monthly(dd)
+            print(f"  {name} B − A: 57쌍 중앙값 {dd.median():+.4f}h (p {signed_rank(dd):.2e}, B가 낮은 쌍 {(dd < 0).sum()}/{len(dd)}) · "
+                  f"19쌍 중앙값 {m.median():+.4f}h (p {signed_rank(m):.2e}, B가 낮은 달 {(m < 0).sum()}/{len(m)})")
 
     print("\n달별 (시드 평균, 05 ~ 20시 결품)")
     table = frame.groupby(["period", "arm"])["stockout"].mean().unstack()[list(ARMS)]
