@@ -63,7 +63,7 @@ class Hwp:
             raise RuntimeError("글자 모양 실패")
 
     def para(self, align="justify", line=200, indent=0.0, left=0.0, before=0.0, after=0.0, tabs=None, keep=False,
-             box=False):
+             box=False, protect=False):
         p = self.ps.HParaShape
         self.act.GetDefault("ParagraphShape", p.HSet)
         # box: 옅은 회색 바탕을 깔고 이웃 문단과 이어 한 상자로 만든다(코드). 새 문단은 앞 문단 모양을
@@ -77,6 +77,9 @@ class Hwp:
             p.BorderOffsetTop = p.BorderOffsetBottom = self.mm(1) if box else 0
             self._boxed = box
         p.KeepWithNext = 1 if keep else 0
+        # protect: 문단 보호(문단 안에서 쪽을 나누지 않는다). 캡션에 건다(1.26.470). keep처럼 매번 0과 1 가운데 하나로
+        # 정해야 한다. 켤 때만 1로 두면 다음 문단이 물려받아 캡션 뒤의 본문까지 쪽 끝에서 통째로 넘어간다
+        p.KeepLinesTogether = 1 if protect else 0
         p.AlignType = {"justify": 0, "left": 1, "right": 2, "center": 3}[align]
         p.LineSpacingType = 0
         p.LineSpacing = line

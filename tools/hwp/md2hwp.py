@@ -7,6 +7,7 @@ build.py가 부른다(write_all). 부록 파일 앞에 참고문헌 쪽을 넣�
   둥근 따옴표로, 주소를 하이퍼링크로 바꾼다. build.py가 HWPX에서 되돌리고, 참고문헌은 줄바꿈을 글 안에 넣어 피한다.
 - 표 배치: TableCreate의 배치 설정은 한 프로세스에서 처음 만든 표의 것만 먹는다. 만든 뒤 표 속성으로 다시 준다.
 - 내어쓰기(Indentation) 값은 자동화 단위가 화면과 약 3배 어긋나 실측으로 맞췄다(item · references · code).
+- 캡션: 여러 줄 캡션이 쪽 끝에서 나뉘었다. 캡션 문단에 문단 보호를 건다(1.26.470, hwpkit.para의 protect).
 """
 import math
 import os
@@ -305,7 +306,9 @@ class Writer:
         self.w.enter()
 
     def caption(self, s, fig):
-        self.w.para("center", 160, before=2 if fig else 8, after=8 if fig else 2, keep=not fig)
+        # 문단 보호: 여러 줄 캡션이 쪽 끝에서 나뉘었다(1.26.469의 중간 빌드에서 [그림 3-3]의 다섯 줄이 두 쪽으로).
+        # 그림 문단의 '다음 문단과 함께'는 다음 문단의 첫 줄에만 붙으므로, 캡션을 묶어야 그림과 캡션이 함께 넘어간다
+        self.w.para("center", 160, before=2 if fig else 8, after=8 if fig else 2, keep=not fig, protect=True)
         self.w.char(10)
         self.inline(s)
         self.w.enter()
