@@ -3,6 +3,7 @@
 refs.py는 한글 프로그램 없이 도는 순수 계산이라 따로 시험한다.
 """
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -52,3 +53,28 @@ def test_참고문헌의_모든_항목이_한글_변환_목록에_있다(refs):
               for authors, year, _ in checker._ref_entries(text) if year}
     missing = sorted(wanted - set(refs.ENTRIES))
     assert missing == [], f"refs.ENTRIES에 없는 참고문헌: {missing}"
+
+
+def test_참고문헌과_한글_변환_목록의_권호와_쪽이_같다(refs):
+    """🔴 회귀(1.26.464): 지창훈 외(2007)의 쪽이 참고문헌.md와 refs.ENTRIES 양쪽에 143–156으로 잘못 적혀 있었다
+    (원문 첫 쪽 머리는 43). 두 목록을 따로 고치면 한쪽만 맞는 일이 다시 생기므로 권(호)와 쪽 범위가 서로 같은지 본다.
+    쪽 번호가 원문과 맞는지는 이 검사가 볼 수 없다(원문 PDF로만 확인된다).
+    """
+    spec = importlib.util.spec_from_file_location("checker_for_refs_pages", ROOT / "tools" / "check_consistency.py")
+    checker = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = checker
+    spec.loader.exec_module(checker)
+    text = (ROOT / "docs" / "연구" / "논문" / "참고문헌.md").read_text(encoding="utf-8")
+
+    def numbers(s):
+        return sorted(re.findall(r"\d+\(\d+\)", s)), sorted(re.findall(r"\d+–\d+", s))
+
+    diffs = []
+    for authors, year, full in checker._ref_entries(text):
+        if not year:
+            continue
+        key = (checker._surnames(authors)[0], int(year))
+        entry = refs.ENTRIES.get(key)
+        if entry is not None and numbers(full) != numbers(entry):
+            diffs.append((key, numbers(full), numbers(entry)))
+    assert diffs == [], f"참고문헌.md와 refs.ENTRIES의 권(호) · 쪽이 다르다: {diffs}"
