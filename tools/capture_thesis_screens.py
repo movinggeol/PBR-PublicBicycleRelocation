@@ -1,8 +1,10 @@
-"""논문 화면 캡처 — 원고 [그림 4-4]·[그림 4-5]~[그림 4-7]을 다시 찍는다 (2026-09-18).
+"""논문 화면 캡처: 원고 [그림 4-4]·[그림 4-5]를 다시 찍는다 (2026-09-18).
 
 번호는 2026-10-14 원고 분량 줄이기에서 결원 그림(옛 [그림 4-5])이 빠져 하나씩 당겨졌다
 (옛 4-6~4-9 → 4-5~4-8). 2026-11-07 분량 줄이기에서 실행 화면(그때의 [그림 4-5])이 빠져 다시 당겨졌다
-(4-6~4-8 → 4-5~4-7). 두 번 모두 파일 이름도 함께 바꿨다.
+(4-6~4-8 → 4-5~4-7). 두 번 모두 파일 이름도 함께 바꿨다. 2026-11-28 분량 줄이기에서 작업지시서와
+실시간 재고 대조(그때의 [그림 4-6] · [그림 4-7])가 빠졌다. 4장의 마지막 두 그림이라 번호는 그대로이고,
+두 화면만 쓰던 인쇄 매체 · 외부 API 건너뛰기(`--live`)도 함께 지웠다.
 
 **왜 도구로 만들었나.** 화면 캡처는 손으로 찍으면 다시 찍을 수 없다 — 어느 실행을,
 어느 창 크기로, 무엇을 누른 상태로 찍었는지가 남지 않는다. 게이트 A 뒤나 화면을 고친
@@ -12,26 +14,20 @@
 
   · 그림 4-4  경로 지도 — 가운데에 가장 가까운 방문 표식을 눌러 정보 창을 띄운 상태
   · 그림 4-5  성과 지표 — 지표 타일과 '효과와 비용' 그래프까지 (빈 '추세' 절은 접고 찍는다)
-  · 그림 4-6  작업지시서 — 인쇄 매체로 흉내 낸 차량 V01 한 장
-  · 그림 4-7  실시간 재고 대조 — V01. **타슈 공개 API를 한 번 부르므로 `--live`를 줄 때만**
 
 ⚠️ **정본 실행은 평일/휴일 분리(1.14.0, 2026-08-13)와 차고지 복귀(1.19.1) 이전의 산출물이다.**
-그래서 지도·지시서의 계획은 3장 그림(평일로 다시 계산한 계획)과 군집 수가 다르고,
-지시서에 "차고지 복귀 구간이 없습니다" 안내가 뜬다. 화면을 보이는 그림이라 계획을 다시
+그래서 지도의 계획은 3장 그림(평일로 다시 계산한 계획)과 군집 수가 다르고, 성과 지표의
+수치도 6장과 다르다. 화면을 보이는 그림이라 계획을 다시
 만들지 않았다 — 다시 돌리면 `station_info.stock`이 오늘 재고로 바뀌어 정본이 깨진다.
 원고 캡션이 이 사실을 밝힌다.
-
-⚠️ **4-7은 찍을 때마다 값이 다르다.** 계획(08-11 재고)을 **지금** 재고와 대조하므로
-찍은 날짜를 원고 캡션에 적는다.
 
 준비 (Playwright는 파이프라인 의존성이 아니라 검증 도구라 requirements.txt에 없다):
     .\\.venv\\Scripts\\python.exe -m pip install playwright
     .\\.venv\\Scripts\\python.exe -m playwright install chromium
 
 실행 (대시보드를 먼저 띄운다 — `python -m webapp`):
-    python tools/capture_thesis_screens.py              # 4-4 · 4-5 · 4-6
-    python tools/capture_thesis_screens.py --live       # 4-7까지
-    python tools/capture_thesis_screens.py --only 4-6
+    python tools/capture_thesis_screens.py              # 4-4 · 4-5
+    python tools/capture_thesis_screens.py --only 4-5
 """
 from __future__ import annotations
 
@@ -46,7 +42,6 @@ OUT = ROOT / "docs/연구/초안/그림"
 BASE = "http://127.0.0.1:8000"
 LABEL = "2026-08-11 real"
 DURATION = "_05_10"
-VEHICLE = "V01"
 # 창 폭(CSS px). 본문 폭 132mm(5.2인치)에 실으므로 1280px로 찍으면 화면 14px 글자가 종이에서 4pt 남짓이 된다.
 # 760px이면 7pt 안팎이다(2026-10-21, TODO 논문 그림 ②). 글자가 흐리지 않게 2배 밀도로 찍는다.
 WIDTH = 760
@@ -56,7 +51,6 @@ SCALE = 2
 def plan(base: str = BASE) -> list[dict]:
     """찍을 목록. **조건을 여기 한 곳에 적는다** — 창 크기·매체·누를 것."""
     q = urllib.parse.quote
-    run = f"run_label={q(LABEL)}&duration={DURATION}"
     map_file = q(f"pp_data/VRP/visualization/vrp_map{DURATION} ({LABEL}).html")
     return [
         dict(key="4-4", name="그림4-4_경로지도", url=f"{base}/files/{map_file}",
@@ -64,12 +58,6 @@ def plan(base: str = BASE) -> list[dict]:
         dict(key="4-5", name="그림4-5_성과지표", url=f"{base}/kpi?run_label={q(LABEL)}",
              viewport=(WIDTH, 1000), from_sel=".tiles", clip_to="실행·회차별 지표", hide_empty="추세",
              what="성과 지표 화면 윗부분"),
-        dict(key="4-6", name="그림4-6_작업지시서", url=f"{base}/orders?{run}&vehicle={VEHICLE}",
-             viewport=(WIDTH, 1000), media="print", rows=6,
-             what=f"작업지시서 인쇄 미리보기({VEHICLE}, 앞 6행)"),
-        dict(key="4-7", name="그림4-7_실시간대조", url=f"{base}/orders/live?{run}&vehicle={VEHICLE}",
-             viewport=(WIDTH, 1000), live=True, clip_from="지금 재고와 대조", rows=4,
-             what=f"실시간 재고 대조({VEHICLE}, 앞 4행)"),
     ]
 
 
@@ -86,8 +74,6 @@ def _shoot(browser, item: dict) -> Path:
     page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=SCALE)
     errors: list = []
     page.on("pageerror", lambda e: errors.append(str(e)))
-    if item.get("media"):
-        page.emulate_media(media=item["media"])
     page.goto(item["url"], wait_until="networkidle", timeout=120_000)
     page.wait_for_timeout(1500)                    # 지도 타일·차트 그리기
     path = OUT / f"{item['name']}.png"
@@ -173,10 +159,8 @@ def _shoot(browser, item: dict) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="논문 화면 캡처 (그림 4-4, 4-5~4-7)")
-    parser.add_argument("--only", help="쉼표로 구분한 그림 번호 (예: 4-4,4-6)")
-    parser.add_argument("--live", action="store_true",
-                        help="4-7도 찍는다 - 타슈 공개 API를 한 번 부른다")
+    parser = argparse.ArgumentParser(description="논문 화면 캡처 (그림 4-4, 4-5)")
+    parser.add_argument("--only", help="쉼표로 구분한 그림 번호 (예: 4-4,4-5)")
     parser.add_argument("--base", default=BASE, help="대시보드 주소")
     args, _ = parser.parse_known_args(argv)
 
@@ -188,12 +172,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"모르는 그림: {', '.join(unknown)} (있는 것: {', '.join(keys)})")
         return 1
     chosen = [i for i in items if i["key"] in wanted]
-    skipped = [i for i in chosen if i.get("live") and not args.live]
-    chosen = [i for i in chosen if i not in skipped]
-    for i in skipped:
-        print(f"  건너뜀 - 그림 {i['key']}({i['what']})은 외부 API를 부릅니다. --live를 주십시오.")
-    if not chosen:
-        return 0
 
     if not server_up(args.base):
         print(f"대시보드가 응답하지 않습니다: {args.base}\n"
