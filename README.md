@@ -349,7 +349,7 @@ python -m pytest                 # 1430개, 약 100초 (tests/ 만 수집)
 - `tests/test_webapp.py` (267) — 라우트·경로 탈출 차단·실행 폼 입력 검증,
   그리고 **화면이 실제로 무엇을 보여 주는가** — 명암비·400% 확대·인쇄·빈 상태,
   화면이 말하는 범위와 실제로 센 범위가 같은지
-- `tests/test_calculations.py` (91) — **계산 단위 테스트**: 목표재고 공식(`μ + zσ`,
+- `tests/test_calculations.py` (92), **계산 단위 테스트**: 목표재고 공식(`μ + zσ`,
   거치대 상한, tanh 제한, 0 방향 정수화), 군집 목적함수, VRP 적재·시간 제약,
   ILP 수급 제약, **집행 기준 결품 계산**. 근거는 [docs/분석/FORMULATION.md](docs/분석/FORMULATION.md)
 - `tests/test_day_type.py` (37) — 평일/휴일 분리·공휴일 판정·계절 보정,

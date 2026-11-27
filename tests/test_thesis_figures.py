@@ -11,7 +11,7 @@
   2. **모르는 이름을 주면 아무것도 만들지 않고** 1로 끝난다. 오타 하나에
      그림이 반만 생기면 어느 것이 낡았는지 알 수 없다.
   3. **구조도(4-1)는 원천 없이도 그려진다** — 심사자가 가장 먼저 찾는
-     그림이라 자료에 기대면 안 된다. 식만 그리는 3-2도 같다(2026-09-18).
+     그림이라 자료에 기대면 안 된다.
   4. `FIGURES` 등록표와 실제 함수가 **어긋나지 않는다**. 함수만 만들고
      등록을 잊으면 그 그림은 조용히 안 나온다.
 
@@ -88,38 +88,16 @@ def test_구조도는_원천_없이도_그려진다(tool, 격리, monkeypatch, c
     assert (격리 / "그림4-1_파이프라인.png").stat().st_size > 0
 
 
-def test_재배치량_완화는_원천_없이_운영_함수로_그려진다(tool, 격리, monkeypatch, capsys):
-    """3-2는 식만 그린다 — 자료가 없어도 나와야 하고, 식을 옮겨 쓰지 않는다.
-
-    그림이 `compute_rebal_qty()`를 부르지 않고 식을 따로 쓰면 운영 코드가 바뀌어도
-    옛 식을 그린다. 원고의 '격차 5대→4대, 8대→6대, 실효 상한 9대'가 운영 함수에서
-    그대로 나오는지 함께 본다.
-    """
-    import inspect
-
-    import pandas as pd
-    from pipeline.step0_collect.calculate_target_qty import compute_rebal_qty
-
-    assert "compute_rebal_qty" in inspect.getsource(tool.fig_3_2)
-    stats = pd.DataFrame({"mu": [5.0, 8.0, 55.6], "sigma": 0.0, "stock": 0.0,
-                          "parking_lot": 1000.0})
-    assert compute_rebal_qty(stats)["rebal_qty"].tolist() == [4, 6, 9]
-
-    assert run_cli(tool, monkeypatch, "--only", "3-2") == 0
-    capsys.readouterr()
-    assert [p.name for p in 격리.iterdir()] == ["그림3-2_재배치량_완화.png"]
-
-
 def test_DB가_비면_자료_그림은_건너뛰고_무엇이_없는지_말한다(tool, 격리, monkeypatch, capsys):
     """4-2·4-3·5-2는 DB의 대여이력·스냅샷을 읽는다. 시험 DB는 비어 있다.
 
-    3장 넷(3-1·3-3·3-4·3-6)은 정본 회차 계산 하나를 **캐시해** 함께 쓴다. 처음에는 첫 그림만
+    3장 넷(3-1·3-2·3-3·3-5)은 정본 회차 계산 하나를 **캐시해** 함께 쓴다. 처음에는 첫 그림만
     '건너뜀'을 말하고 나머지 셋은 캐시된 None을 받아 **조용히** 넘어갔다(2026-09-18) — 그림마다
     까닭을 다시 말해야 네 장이 다 빠진 것을 안다.
 
-    3-5는 도로 패널을 읽는다 — 도로 수집을 맡지 않는 회사 PC에서는 늘 이 경로다.
+    3-4는 도로 패널을 읽는다. 도로 수집을 맡지 않는 회사 PC에서는 늘 이 경로다.
     """
-    keys = "4-2,4-3,5-2,3-1,3-3,3-4,3-6,3-5"
+    keys = "4-2,4-3,5-2,3-1,3-2,3-3,3-5,3-4"
     assert run_cli(tool, monkeypatch, "--only", keys) == 0
     out = capsys.readouterr().out
     assert out.count("건너뜀") == 8
@@ -137,7 +115,7 @@ def test_회차_구조_개념도는_원천_없이_그려진다(tool, 격리, mon
 
 
 def test_이동시간_그림은_채택_계수를_낸_표본과_적합을_그대로_쓴다(tool):
-    """3-5는 3.8절의 계수(320.4초 · 32.11km/h)를 그려야 한다.
+    """3-4는 3.8절의 계수(320.4초 · 32.11km/h)를 그려야 한다.
 
     적합을 여기서 다시 구현하면 스크립트와 어긋나도 모른다. 표본도 문제다 — 도로 수집은
     판정 뒤에도 매일 쌓이므로, 날짜를 자르지 않으면 그림의 계수가 날마다 원고와 멀어진다.
@@ -145,7 +123,7 @@ def test_이동시간_그림은_채택_계수를_낸_표본과_적합을_그대�
     패널이 일치하는 08-31 · 09-01 구간까지 쓴 12일 적합이다. 그래서 끝만 판정일로 자른다.
     """
     import inspect
-    src = inspect.getsource(tool.fig_3_5)
+    src = inspect.getsource(tool.fig_3_4)
     for name in ("rtm.load_legs", "rtm.fit_linear", "rtm.predict", "rtm.EDGES"):
         assert name in src, f"이동시간 적합의 {name}을 다시 구현했다"
     assert "np.linalg" not in src and "polyfit" not in src, "적합을 그림 쪽에서 다시 한다"
@@ -167,13 +145,13 @@ def test_3장_그림은_대조군_실험과_같은_계획을_그린다(tool):
         assert name in src, f"정본 회차 계산이 {name}을 부르지 않는다"
     assert '"weekday"' in src, "평일로 다시 계산하지 않는다"
     assert "vrp_plan" not in src, "DB에 저장된 (평일·휴일을 섞은) 계획을 읽는다"
-    src_36 = inspect.getsource(tool.fig_3_6)
-    assert "_simulate_stock" in src_36 and "RuntimeError" in src_36, \
+    src_35 = inspect.getsource(tool.fig_3_5)
+    assert "_simulate_stock" in src_35 and "RuntimeError" in src_35, \
         "궤적을 운영 함수와 맞대지 않는다"
 
 
 def test_예시_군집은_이동시간_식과_무관하게_고른다(tool):
-    """3-1·3-4의 예시 군집을 소요시간으로 고르면 게이트 A 뒤 다른 군집이 뽑힌다.
+    """3-1·3-3의 예시 군집을 소요시간으로 고르면 게이트 A 뒤 다른 군집이 뽑힌다.
 
     방문 순서는 거리로 정해지므로 방문 수로 고르면 식이 바뀌어도 같은 군집이다.
     """
