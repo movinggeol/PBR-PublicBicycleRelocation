@@ -16,6 +16,10 @@
 아래 범위를 고치고 다시 돌린다. 범위를 짐작으로 넓히지 마라 — 식에 대응하는
 부분만 싣는 것이 부록의 요구다.
 
+**식 (3.6)은 싣지 않는다 (2026-11-28, 원고 분량 줄이기).** 작업 대상 선정은 재배치량으로 정렬해
+상위 N곳을 고르는 몇 줄이라 일곱 발췌 가운데 가장 단순했고, 부록 B의 마지막 쪽을 비우려고 뺐다.
+다시 실으려면 git 이력에서 `B2` 블록과 절을 되살리고 줄 번호를 다시 맞춘다.
+
 사용법:
     python tools/make_appendix_code.py
 """
@@ -78,22 +82,13 @@ B1 = block("pipeline/step0_collect/calculate_target_qty.py", [
 ])
 
 B2 = block("pipeline/step1_cluster/top_st_clustering.py", [
-    ("c", "    # 재배치량의 절댓값이 임계값을 넘는 대여소만 후보로 삼는다"),
-    ("l", 200, 205), ("b",),
-    ("c", "    # 수거 후보 P: 작업량이 큰 순서로 상위 N곳"),
-    ("l", 210, 214), ("b",),
-    ("c", "    # 배송 후보 G: 같은 방식으로 상위 N곳"),
-    ("l", 216, 220),
-])
-
-B3 = block("pipeline/step1_cluster/top_st_clustering.py", [
     ("c", "    # 처리 대수는 옮길 수 있는 대수 min(|수거 합|, 배송 합)이다(movable_bikes)."),
     ("c", "    # 둘을 더하면 한 대를 두 번 센다. 후보를 자른 뒤 두 합은 같지 않을 수 있다."),
     ("l", 298, 298), ("b",),
     ("l", 300, 303),
 ])
 
-B4 = block("pipeline/step1_cluster/adjust_module.py", [
+B3 = block("pipeline/step1_cluster/adjust_module.py", [
     ("l", 62, 71), ("b",),
     ("c", "        # 군집 하나의 (재배치량 합의 제곱, 중앙점까지의 맨해튼 거리 합)"),
     ("l", 83, 83),
@@ -102,7 +97,7 @@ B4 = block("pipeline/step1_cluster/adjust_module.py", [
     ("l", 91, 92),
 ])
 
-B5 = block("pipeline/step2_optimize/ilp.py", [
+B4 = block("pipeline/step2_optimize/ilp.py", [
     ("c", "    # 수거 집합 I와 배송 집합 J"),
     ("l", 164, 165), ("b",),
     ("c", "    # 비용 계수: 직선거리를 식 (3.12)의 이동시간으로 바꾼다"),
@@ -122,7 +117,7 @@ B5 = block("pipeline/step2_optimize/ilp.py", [
     ("l", 209, 209),
 ])
 
-B6 = block("pipeline/step2_optimize/vrp.py", [
+B5 = block("pipeline/step2_optimize/vrp.py", [
     ("c", "        # 점수가 가장 작은 후보를 다음 방문지로 고른다"),
     ("l", 126, 131), ("b",),
     ("c", "            # 처리 가능량 a_u: 수거는 남은 적재 여유, 배송은 현재 적재량이 막는다"),
@@ -130,7 +125,7 @@ B6 = block("pipeline/step2_optimize/vrp.py", [
     ("l", 140, 143),
 ])
 
-B7 = block("pipeline/step4_metrics/imbalance.py", [
+B6 = block("pipeline/step4_metrics/imbalance.py", [
     ("l", 306, 306), ("b",),
     ("l", 313, 318), ("b",),
     ("c", "        # 아래로 잘린 만큼이 못 빌린 수, 위로 잘린 만큼이 못 세운 수다"),
@@ -153,7 +148,6 @@ pandas와 NumPy를 쓴다. 조정할 수 있는 상수는 한곳에 모아 두�
 | 식 | 내용 | 파일 | 함수 |
 | --- | --- | --- | --- |
 | (3.4), (3.5) | 목표 재고와 재배치량 | `calculate_target_qty.py` | `compute_rebal_qty` |
-| (3.6) | 작업 대상 선정 | `top_st_clustering.py` | `select_top_unbalanced_st` |
 | (3.7) | 군집 수 | `top_st_clustering.py` | `wanted_vehicles` |
 | (3.8) | 수급 균형 조정의 목적함수 | `adjust_module.py` | `_objective_parts` |
 | (3.9) | 물량 배분 정수선형계획 | `ilp.py` | `solve_cluster_moves` |
@@ -173,7 +167,7 @@ pandas와 NumPy를 쓴다. 조정할 수 있는 상수는 한곳에 모아 두�
 해당한다. 분위수 모델로 $s\\mu_i + z \\cdot s\\sigma_i$를 대신하는 갈래가 코드에 남아 있으나 기본으로
 꺼져 있어 발췌에서 뺐다(3.3.4절).
 
-## B.2 작업 대상 선정: 식 (3.6)
+## B.2 군집 수: 식 (3.7)
 
 `pipeline/step1_cluster/top_st_clustering.py`
 
@@ -181,27 +175,16 @@ pandas와 NumPy를 쓴다. 조정할 수 있는 상수는 한곳에 모아 두�
 {B2}
 ```
 
-`REBAL_MIN_QTY`가 식의 임계값 $\\theta$(현행 2), `TOP_STATION_LIMIT`이 후보 상한 $N$(현행 50)이다.
-수거는 재배치량이 음수이므로 오름차순 정렬이 곧 작업량 내림차순이다.
-
-## B.3 군집 수: 식 (3.7)
-
-`pipeline/step1_cluster/top_st_clustering.py`
-
-```python
-{B3}
-```
-
 `work_min + travel_min`이 식의 $\\hat{{T}}$, `CLUSTER_IMBALANCE_ALLOWANCE`가 불균형 여유
 $\\rho$(1.4), `TIME_BUDGET_MINUTES`가 시간 예산 $B$(120분), `TRAVEL_MIN_PER_STATION`이 대여소당
 이동시간 상수 $c_{{\\text{{tr}}}}$(12.5분)이다. 상한 $M$은 이 함수를 부른 쪽이 $\\min$으로 건다.
 
-## B.4 수급 균형 조정의 목적함수: 식 (3.8)
+## B.3 수급 균형 조정의 목적함수: 식 (3.8)
 
 `pipeline/step1_cluster/adjust_module.py`
 
 ```python
-{B4}
+{B3}
 ```
 
 `labels`가 군집 배정, `coords`가 위경도, `qty`가 재배치량이고 `alpha`·`beta`·`gamma`가 식의
@@ -212,12 +195,12 @@ $\\alpha=1$, $\\beta=100$, $\\gamma=3000$이다. 군집 조정은 대여소를 �
 담아 재사용한다(발췌에서는 뺐다). 합산 순서를 언제나 `np.unique(labels)`로 고정하여 캐시를 쓴 결과와
 쓰지 않은 결과가 부동소수점 마지막 자리까지 같게 하였다.
 
-## B.5 물량 배분 정수선형계획: 식 (3.9)
+## B.4 물량 배분 정수선형계획: 식 (3.9)
 
 `pipeline/step2_optimize/ilp.py`
 
 ```python
-{B5}
+{B4}
 ```
 
 `pick_map`이 식의 $\\text{{sup}}_i$, `drop_map`이 $\\text{{dem}}_j$, `move_total`이 $\\Lambda_k$이다.
@@ -225,24 +208,24 @@ $\\alpha=1$, $\\beta=100$, $\\gamma=3000$이다. 군집 조정은 대여소를 �
 실제 운행 시간은 방문 순서가 정한다(3.6.1절). `LpVariable.dicts`는 PuLP 4.0에서 사라지므로 실제
 코드는 새 API가 있으면 그쪽을 먼저 쓰는 갈래를 두었고, 발췌에는 한쪽만 남겼다.
 
-## B.6 그리디 방문 순서: 식 (3.10)
+## B.5 그리디 방문 순서: 식 (3.10)
 
 `pipeline/step2_optimize/vrp.py`
 
 ```python
-{B6}
+{B5}
 ```
 
 `info['qty']`가 식의 잔여량, `possible`이 $a_u$, `current_load`가 적재량 $\\ell$,
 `VEHICLE_CAPACITY`가 $Q$이다. `1e-6`은 0으로 나누는 것을 막는 값이고, 노드를 완결 지을 때 곱하는
 0.1이 식의 갈래에 해당한다. 차량은 차고지에서 출발하여 남은 작업이 없으면 차고지로 돌아온다.
 
-## B.7 결품 시간 복원: 식 (3.13)
+## B.6 결품 시간 복원: 식 (3.13)
 
 `pipeline/step4_metrics/imbalance.py`
 
 ```python
-{B7}
+{B6}
 ```
 
 `initial`이 식의 $q_i^{{(0)}}$, `flow`가 $n_{{i,d,h_k}}$, `capacity`가 $c_i$이다. 순수요는 대여에서
@@ -257,9 +240,9 @@ def main(argv: list[str] | None = None) -> int:
     argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
     ).parse_args(argv)
-    text = DOC.format(B1=B1, B2=B2, B3=B3, B4=B4, B5=B5, B6=B6, B7=B7)
+    text = DOC.format(B1=B1, B2=B2, B3=B3, B4=B4, B5=B5, B6=B6)
     (ROOT / OUT).write_text(text, encoding="utf-8")
-    print(f"{OUT}을 다시 썼습니다 (발췌 7개)")
+    print(f"{OUT}을 다시 썼습니다 (발췌 6개)")
     print("이어서 `python tools/check_consistency.py --only 부록`으로 원본과 대조하십시오")
     return 0
 
