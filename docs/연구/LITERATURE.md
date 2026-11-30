@@ -1003,6 +1003,46 @@ MIP**를 씁니다. 본 연구가 휴리스틱(K-Medoids)을 쓴 이유를 대�
 *"정적 문제를 회차마다 다시 푸는 근사이며 낮에도 재배치하는 운영 여건에 맞춘 설정"* 으로 쓰고,
 근시안적 한계(회차 사이 상호작용 없음)를 대가로 밝힙니다(원고 2.2.1).
 
+### 3-방법. Demšar (2006): **두 방법을 여러 사례에서 견주는 검정 (원고 6.4의 근거, 카드 수에 넣지 않는다)**
+
+✅ 서지 확인 · 📖 **본문 확인 (2026-11-30, JMLR 공개 원문 PDF)**
+
+재배치 선행연구가 아니라 통계 방법 문헌이라 '문헌 27편'에 세지 않습니다(3-후보와 같은 방식).
+
+> Statistical comparisons of classifiers over multiple data sets. *Journal of Machine Learning Research*,
+> 7, 1–30. (원문 머리: Submitted 8/04; Revised 4/05; Published 1/06)
+
+원고 6.4가 윌콕슨 부호순위검정을 고른 근거로만 인용합니다(1.26.434). 그때는 서지만 확인했고, 2026-11-30에 본문 3.1절(5~9쪽), 4.2절(19~20쪽), 결론(26~27쪽)을
+읽었습니다. 쪽은 인쇄 쪽입니다.
+
+**인용하는 문장**:
+
+- 초록(1쪽): *"we recommend a set of simple, yet safe and robust non-parametric tests for statistical
+  comparisons of classifiers: the Wilcoxon signed ranks test for comparison of two classifiers"*. 두 분류기를
+  여러 데이터 집합에서 견줄 때 윌콕슨 부호순위검정을 권합니다.
+- 3.1.3(8쪽): *"From the statistical point of view, the test is safer since it does not assume normal
+  distributions. Also, the outliers (exceptionally good/bad performances on a few data sets) have less effect
+  on the Wilcoxon than on the t-test."* 정규분포를 가정하지 않고, 이상치의 영향이 t검정보다 작습니다.
+- 3.1.2(6쪽): 짝지은 t검정은 데이터 집합이 30개쯤 되지 않으면 차이의 정규성을 요구하는데, 표본이 작으면
+  정규성 검정도 힘이 없어 확인할 수 없다고 봅니다.
+- 4.2(20쪽): *"We therefore recommend using the Wilcoxon test, unless the t-test assumptions are met, either
+  because we have many data sets or because we have reasons to believe that the measure of performance across
+  data sets is distributed normally."* 부호검정은 *"too weak to be generally useful"* 이라고 봅니다.
+
+**전제: 표본은 서로 독립인 데이터 집합입니다.**
+
+- 5쪽: 표본 수는 *"will refer to the number of data sets used, not to the number of training/testing samples
+  drawn from each individual set"*. 한 데이터 집합에서 여러 번 뽑은 표본은 *"used only to assess the
+  performance score and not its variance"*, 곧 점수를 추정하는 데만 쓰고 분산의 원천으로 세지 않습니다.
+- 9쪽(부호검정): *"as long as the observations, i.e. the data sets, are independent"*.
+
+**본 연구의 자리**: 원고 6.4는 달을 데이터 집합에, 난수 시드를 한 집합 안의 반복에 놓은 셈입니다. 그래서
+시간대별 57쌍(19개월 × 시드 3)은 원문이 세는 표본 수가 아니고, 시드를 달마다 평균한 19쌍의 검정이 원문의
+틀에 맞습니다. 원고는 이미 57쌍이 독립이 아님을 밝히고 19쌍 검정을 함께 적었습니다(6.4 넷째 문단). 원문의
+대상은 분류기와 데이터 집합이고 원고는 이를 '두 방법을 여러 사례에서'로 넓혀 썼는데, 원문이 드는 이유(대응
+표본, 작은 표본에서는 정규성을 확인할 수 없음, 이상치)는 분류기에 고유한 것이 아니어서 그대로 옮길 수 있다고
+판단했습니다.
+
 ### 3-후보. 확인하지 못한 타슈 · 국내 문헌 (2026-11-09, 카드 수에 넣지 않는다)
 
 원문을 구하기 전에는 원고에 쓰지 않습니다.
@@ -1025,7 +1065,7 @@ MIP**를 씁니다. 본 연구가 휴리스틱(K-Medoids)을 쓴 이유를 대�
 | 2. 관련 연구 | **전부.** 갈래별로: 정적(Raviv, Chemla, Forma) / 동적(Contardo, Ghosh, Liang 외 2024의 분류) / 재고+경로(Schuijbroek) / 예측(박정연, 김유신, Vogel) / 사례(O'Mahony) / **타슈 재배치 계획(임동순 2016, Kim 외 2016)** |
 | 3. 문제 정형화 | Raviv 외 (2013) — 정식화 대비, Schuijbroek 외 (2017) — 재고 구간 개념 |
 | 5. 실험(파라미터) | 김유신 (2023), 박정연 외 (2024) — 예측 방법 비교 |
-| 6. 실험(성능) | Ghosh 외 (2017) — 결품을 지표로 삼은 선례 |
+| 6. 실험(성능) | Ghosh 외 (2017) — 결품을 지표로 삼은 선례, Demšar (2006): 6.4의 윌콕슨 부호순위검정을 고른 근거(3-방법) |
 | 7. 고찰 | (선행연구보다 본 연구의 실패·정정 기록이 주 재료 — [RETROSPECTIVE.md](../기록/RETROSPECTIVE.md) 4장) |
 | 8. 한계·향후 | 김유신 (2023) — 날씨, Schuijbroek 외 (2017) — 통합 최적화, Ghosh 외 (2017) — 결품을 목적함수로, Forma 외 (2015) — 더 나은 휴리스틱 |
 
