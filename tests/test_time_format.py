@@ -135,3 +135,37 @@ def test_그래프의_값_글도_시간_분_초다():
 
     line = charts.line(["a", "b"], [187.1, 150.0], title="최장 작업", unit="분", fmt=format_minutes)
     assert "2시간 30분" in line and "150.00분" not in line
+
+
+# ---- 실행기 로그의 소요 시간 글은 칸이 넘치지 않는다 (2026-12-02 점검) ----
+
+@pytest.mark.parametrize("seconds, text", [
+    (0, "0.0초"),
+    (5.04, "5.0초"),
+    (59.94, "59.9초"),
+    (59.96, "1분 0초"),         # 옛 꼴은 "60.0초"
+    (60, "1분 0초"),
+    (119.4, "1분 59초"),
+    (119.6, "2분 0초"),         # 옛 꼴은 "1분 60초"
+    (3599.6, "60분 0초"),       # 옛 꼴은 "59분 60초"
+    (7325, "122분 5초"),
+])
+def test_format_elapsed는_칸을_넘기지_않는다(seconds, text):
+    from run_pipeline import format_elapsed
+
+    assert format_elapsed(seconds) == text
+
+
+def test_format_elapsed_출력은_웹의_소요_표_정규식이_계속_읽는다():
+    """`webapp/jobs.py`의 `_TIMING_RE`는 로그 끝 표에서 'X.Y초'와 'N분 M초'만 읽는다. 실행 시간 예측이 이 표에 기대므로
+    format_elapsed가 다른 꼴(시 단위 등)을 내면 예측이 조용히 줄어든다. 표의 줄 모양 그대로 읽어 초로 되돌려 본다."""
+    from run_pipeline import format_elapsed
+    from webapp.jobs import _TIMING_RE
+
+    for seconds in (0.04, 5.04, 59.94, 59.96, 60, 119.6, 355.2, 3599.6, 7325):
+        line = f"  {format_elapsed(seconds):>10}  pipeline/step1_cluster/top_st_clustering.py"
+        found = _TIMING_RE.match(line)
+        assert found, f"소요 표 정규식이 못 읽는다: {line!r}"
+        minutes, secs, script = found.groups()
+        assert int(minutes or 0) * 60 + float(secs) == pytest.approx(seconds, abs=0.51), line
+        assert float(secs) < 60 or minutes is None, f"초 칸이 60을 넘는다: {line!r}"

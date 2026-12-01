@@ -255,3 +255,33 @@ def test_입력과_같은_파일에_쓰려_하면_멈춘다(tmp_path):
         module.preprocessing(str(source), str(source))
     assert "같은 파일" in str(err.value)
     assert len(pd.read_csv(source)) == 200, "막았는데도 원본이 바뀌었다"
+
+
+def test_HTML_문구에_줄표가_없고_회차_수가_지금과_맞다(rentals, tmp_path, monkeypatch):
+    """생성 HTML에 줄표(—, ―)를 쓰지 않는다(저장소 문체 규칙). 시간대 카드는 하루를 몇 회차로 나누는지
+    말하는데, 밤을 둘로 나눈 1.26.410 뒤에도 '넷'으로 적혀 있었다(2026-12-02 점검). 회차 수는
+    `project_config.DURATIONS`와 같아야 하므로, 숫자가 또 바뀌면 이 시험이 문구를 고치라고 알린다."""
+    import importlib
+
+    import project_config
+
+    spec = importlib.util.spec_from_file_location("eda_text", EDA_PATH)
+    eda = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(eda)
+    monkeypatch.setattr(eda, "EDA_DIR", tmp_path / "EDA")
+    eda._use_korean_font()
+
+    path = eda.write_html(
+        eda.month_graph(rentals.copy()),
+        eda.hour_graph(rentals.copy()),
+        eda.weekday_graph(rentals.copy()),
+        span="2026-02-01 ~ 2026-03-31", rows=len(rentals))
+    html = path.read_text(encoding="utf-8")
+
+    assert "—" not in html and "―" not in html, "생성 HTML에 줄표가 남았다"
+    assert len(project_config.DURATIONS) == 5, "회차 수가 바뀌었다. EDA 문구(다섯 회차)를 맞출 것"
+    assert "하루를 다섯 회차로 나누는" in html
+    assert "넷으로" not in html and "네 회차" not in html
+
+    # 그림 설명(docstring)도 지금의 회차 수를 말한다
+    assert "네 회차" not in _source()

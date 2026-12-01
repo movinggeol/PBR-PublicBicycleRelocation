@@ -29,10 +29,16 @@
 전부 지도 품질만 떨어뜨릴 뿐 파이프라인을 멈추지 않는다.
 """
 import os
+import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import requests
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from project_config import env_int
 
 # 한 프로세스에서 허용할 TMAP 호출 횟수.
 # 35는 **회차당 군집 상한이 10이던 1.12.0 기준**(10 × 3회차 = 30건)이다.
@@ -42,7 +48,8 @@ import requests
 # 건너뛴다**(`route_skip_reason`). 그리려면 PBR_TMAP_MAX_CALLS를 올리거나 회차를 나눠 돈다.
 # (클러스터 하나가 호출 한 번으로 끝난다 — 현실 최대 경유지가 26곳이라 분할이 없다.)
 # 그래도 예산이 도중에 끊기면(폴백의 429 한 건 등) 남은 경로는 직선으로 그리고 실행은 계속한다.
-MAX_CALLS = int(os.getenv("PBR_TMAP_MAX_CALLS", "35"))
+# 날것의 `int(os.getenv(...))`는 잘못된 값에서 변수 이름 없는 ValueError로 import 순간에 죽었다(2026-12-02 점검).
+MAX_CALLS = env_int("PBR_TMAP_MAX_CALLS", "35")
 
 BASE_URL = "https://apis.openapi.sk.com/tmap/routes/"
 
@@ -142,10 +149,11 @@ ENDPOINTS = (
 # PBR_TMAP_URL을 주면 그 엔드포인트만 쓰고 폴백하지 않는다(수동 검증용 탈출구).
 _FIXED_URL = os.getenv("PBR_TMAP_URL")
 # 경유지 상한을 강제로 덮어쓸 때만 값이 들어온다. 없으면 엔드포인트별 상한을 쓴다.
-_FORCED_MAX_VIA = os.getenv("PBR_TMAP_MAX_VIA")
+# 값이 있으면 import 때 정수로 읽어 잘못된 값은 변수 이름을 밝히고 멈춘다. 빈 문자열은 '안 줌'이다(예전 그대로).
+_FORCED_MAX_VIA = env_int("PBR_TMAP_MAX_VIA", 0) if os.getenv("PBR_TMAP_MAX_VIA") else None
 
 # 하위 호환용 — 예전 코드가 참조하던 이름. 실제 상한은 엔드포인트마다 다르다.
-MAX_VIA = int(_FORCED_MAX_VIA) if _FORCED_MAX_VIA else ENDPOINTS[-1].max_via
+MAX_VIA = _FORCED_MAX_VIA if _FORCED_MAX_VIA is not None else ENDPOINTS[-1].max_via
 
 _call_count = 0
 _exhausted: set = set()     # 이번 실행에서 일일 한도를 소진한 엔드포인트 이름
@@ -171,7 +179,7 @@ def reset_call_count() -> None:
 
 
 def _max_via(endpoint: TmapEndpoint) -> int:
-    return int(_FORCED_MAX_VIA) if _FORCED_MAX_VIA else endpoint.max_via
+    return _FORCED_MAX_VIA if _FORCED_MAX_VIA is not None else endpoint.max_via
 
 
 def _fixed_endpoint() -> TmapEndpoint:

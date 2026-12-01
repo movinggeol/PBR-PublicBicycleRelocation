@@ -761,3 +761,44 @@ def test_다시그리기는_step3가_저장하지_않았으면_옛_파일이_있
     with pytest.raises(redraw_maps.RouteRedrawError) as err:
         redraw_maps.redraw_route("라벨", "_test", tmp_path / "없는후보.csv")
     assert err.value.calls == 3, "쓴 호출 수를 잃으면 예산 계산이 틀린다"
+
+
+# ---- 숫자 환경변수는 잘못된 값에서 변수 이름을 밝히고 멈춘다 (2026-12-02 점검) ----
+
+@pytest.mark.parametrize("name, bad", [
+    ("PBR_TMAP_MAX_CALLS", "abc"),
+    ("PBR_TMAP_MAX_CALLS", "3.5"),
+    ("PBR_TMAP_MAX_CALLS", ""),          # 비운 것과 안 준 것을 가른다(project_config._env_number 규약)
+    ("PBR_TMAP_MAX_VIA", "많이"),
+    ("PBR_TMAP_MAX_VIA", "12.5"),
+])
+def test_잘못된_숫자_환경변수는_변수_이름을_밝히고_멈춘다(monkeypatch, name, bad):
+    """예전에는 `int(os.getenv(...))`라 `invalid literal for int() ...`만 나와 어느 변수가 잘못됐는지 알 수 없었다.
+    `project_config.env_int()`가 이미 이 문구를 만든다. 둘 다 모듈을 불러오는 순간 읽으므로 import에서 멈춘다."""
+    monkeypatch.setenv(name, bad)
+    with pytest.raises(ValueError) as raised:
+        load_module()
+    assert name in str(raised.value), str(raised.value)
+    assert "정수" in str(raised.value)
+
+
+def test_올바른_숫자_환경변수는_그대로_읽는다(monkeypatch):
+    monkeypatch.setenv("PBR_TMAP_MAX_CALLS", " 12 ")
+    monkeypatch.setenv("PBR_TMAP_MAX_VIA", "7")
+    module = load_module()
+    assert module.MAX_CALLS == 12
+    assert module.MAX_VIA == 7
+    assert all(module._max_via(endpoint) == 7 for endpoint in module.ENDPOINTS)
+
+
+def test_경유지_상한을_안_주거나_비우면_엔드포인트별_상한이다(monkeypatch):
+    monkeypatch.delenv("PBR_TMAP_MAX_CALLS", raising=False)
+    for value in (None, ""):
+        if value is None:
+            monkeypatch.delenv("PBR_TMAP_MAX_VIA", raising=False)
+        else:
+            monkeypatch.setenv("PBR_TMAP_MAX_VIA", value)
+        module = load_module()
+        assert module.MAX_CALLS == 35
+        assert [module._max_via(e) for e in module.ENDPOINTS] == [30, 100, 200]
+        assert module.MAX_VIA == 200

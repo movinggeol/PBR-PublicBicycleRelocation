@@ -477,10 +477,17 @@ def inherit_snapshot(label: str, kind: str | None = None) -> int:
 
 
 def format_elapsed(seconds: float) -> str:
-    """경과 시간을 사람이 읽는 말로. 1분을 넘으면 분·초로 끊는다."""
-    if seconds < 60:
-        return f"{seconds:.1f}초"
-    return f"{int(seconds // 60)}분 {seconds % 60:.0f}초"
+    """경과 시간을 사람이 읽는 말로. 1분을 넘으면 분·초로 끊는다.
+
+    **반올림을 먼저 하고 나눈다.** 나눈 뒤 칸마다 따로 반올림하면 칸이 넘친다: 119.6초가
+    "1분 60초", 59.96초가 "60.0초"로 찍혔다(2026-12-02 점검). 꼴은 `webapp/jobs.py`의 `_TIMING_RE`가
+    읽는 'X.Y초'와 'N분 M초' 둘뿐이므로, 꼴을 바꾸면 실행 시간 예측이 로그를 못 읽는다.
+    """
+    tenths = round(seconds, 1)
+    if tenths < 60:
+        return f"{tenths:.1f}초"
+    whole = int(round(seconds))
+    return f"{whole // 60}분 {whole % 60}초"
 
 
 def plan_label_now(clock=None) -> str:

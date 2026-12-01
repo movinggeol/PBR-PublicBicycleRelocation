@@ -66,7 +66,8 @@ VRP 경로를 TMAP Routes API로 실제 도로 경로로 변환해 Folium 지도
 - 예외 `TmapQuotaExceeded`(일일 한도 소진, 429 `QUOTA_EXCEEDED`) · `TmapBudgetExceeded`(호출 예산 `MAX_CALLS` 소진)
 - 환경변수: `PBR_TMAP_MAX_CALLS`(호출 예산, 기본 35) · `PBR_TMAP_SEARCH_OPTION`(기본 `2` = 교통최적+최단시간) ·
   `PBR_TMAP_CAR_TYPE`(기본 `1` = 승용차) · `PBR_TMAP_URL`(엔드포인트 고정, 폴백 없음) ·
-  `PBR_TMAP_MAX_VIA`(경유지 상한 강제)
+  `PBR_TMAP_MAX_VIA`(경유지 상한 강제). 숫자 변수(`PBR_TMAP_MAX_CALLS` · `PBR_TMAP_MAX_VIA`)에 정수가 아닌 값을 주면
+  모듈을 불러오는 순간 변수 이름을 밝히는 `ValueError`로 멈춘다(`project_config.env_int()`, 2026-12-02 점검)
 
 ## TMAP 엔드포인트와 호출 한도
 

@@ -125,7 +125,7 @@ def month_graph(df: pd.DataFrame):
 def hour_graph(df: pd.DataFrame):
     """시간대별 대여량. 회차 경계(`_05_10` 등)를 함께 긋는다.
 
-    파이프라인이 하루를 네 회차로 나누는 근거가 이 그림이다 — 출퇴근 봉우리가
+    파이프라인이 하루를 다섯 회차로 나누는 근거가 이 그림이다 — 출퇴근 봉우리가
     어디 있는지 보이면 왜 그 시각에서 끊었는지 설명이 된다.
     """
     counts = df["대여일시"].dt.hour.value_counts().sort_index()
@@ -253,7 +253,7 @@ def write_html(month, hour, weekday, *, span: str, rows: int) -> Path:
     if month:
         labels, values, ratio = month
         card("월별 대여량 (하루 평균)",
-             f"계절성. 최다/최소 {ratio:.1f}배 — 달마다 일수가 달라 하루 평균으로 잽니다.",
+             f"계절성. 최다/최소 {ratio:.1f}배. 달마다 일수가 달라 하루 평균으로 잽니다.",
              # 월 이름은 짧아 전부 적어도 겹치지 않는다. 기본값(처음·끝만)은
              # 실행 라벨이 길어서 정한 규칙이라 여기엔 맞지 않는다.
              charts.line(labels, values, title="월별 대여량", unit="건",
@@ -261,8 +261,8 @@ def write_html(month, hour, weekday, *, span: str, rows: int) -> Path:
     if hour:
         labels, values, peak = hour
         card("시간대별 대여량 (하루 평균)",
-             f"봉우리 {peak}시. 붉은 선은 회차 경계(05·10·15·20시)입니다 — "
-             f"파이프라인이 하루를 넷으로 나누는 자리입니다.",
+             f"봉우리 {peak}시. 붉은 선은 회차 경계(05·10·15·20시)입니다. "
+             f"파이프라인이 하루를 다섯 회차로 나누는 자리입니다.",
              charts.vbar(labels, values, title="시간대별 대여량", unit="건",
                          width=840, height=240,
                          dividers=DURATION_EDGES,
