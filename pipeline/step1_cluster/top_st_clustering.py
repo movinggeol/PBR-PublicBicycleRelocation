@@ -493,6 +493,20 @@ def adjust_clustering(pick_drop):
     return pick_drop
 
 
+def has_pick_and_drop(pick_drop: pd.DataFrame) -> bool:
+    """수거(rebal_qty < 0)와 배송(rebal_qty > 0)이 둘 다 있어야 재배치가 성립한다.
+
+    예전 가드는 `pick_drop.empty`만 봤는데, `select_top_unbalanced_st()`는 첫 수거 대여소 하나가
+    배송 합보다 크면 수거 쪽을 통째로 비워 **배송만 남긴 표**를 돌려준다(예: 수거 -8 · 배송 +3).
+    그 표는 비어 있지 않아 가드를 지나 군집 · 조정으로 흘렀다. 그런 표가 step4 `demand_satisfaction()`에
+    닿으면 빈 수거 쪽 평균(`.mean()`이 파이썬 float)에 `.round()`를 불러 죽는다(2026-12-02 점검).
+    한쪽만 있으면 옮길 짝이 없으므로 빈 표와 같은 건너뜀 경로를 탄다.
+    """
+    if pick_drop.empty:
+        return False
+    qty = pick_drop['rebal_qty']
+    return bool((qty < 0).any() and (qty > 0).any())
+
 
 if __name__ == '__main__':
     exit_if_help("step1 — 불균형이 큰 대여소를 골라 차량 한 대가 맡을 군집으로 묶는다.")
@@ -523,7 +537,8 @@ if __name__ == '__main__':
         # Pick과 Drop이 둘 다 있어야 재배치가 성립한다. 한쪽만 있는 시간대
         # (예: 모든 대여소가 과잉이라 받아줄 곳이 없음)에는 할 작업이 없다.
         # 하루 여러 회차를 돌리면 실제로 생기는 상황이므로 크래시 대신 건너뛴다.
-        if pick_drop.empty:
+        # 표가 비지 않아도 한쪽만 남을 수 있어 `.empty`가 아니라 양쪽 존재를 본다(2026-12-02 점검).
+        if not has_pick_and_drop(pick_drop):
             print(f"\n[건너뜀] {duration}: 재배치 대상이 없습니다 "
                   f"(Pick 또는 Drop 후보가 없어 옮길 곳이 없음)")
             # 같은 라벨로 다시 돌린 경우 첫 실행의 후보 · 경로가 남아 뒤 단계가 읽는다(1.26.409).

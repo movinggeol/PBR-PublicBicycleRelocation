@@ -1980,3 +1980,40 @@ def test_회차_시작_시각과_틱은_공용_정의에서_나온다():
             f"{파일}이 회차 목록을 다시 들고 있다"
     assert [upcoming_view.duration_of(h) for h in (5, 9, 10, 14, 15, 19, 20, 23, 0, 4)] == \
         ["_05_10", "_05_10", "_10_15", "_10_15", "_15_20", "_15_20", "_20_24", "_20_24", "_00_05", "_00_05"]
+
+
+# ---- step1 건너뜀 가드는 '비었는가'가 아니라 '수거와 배송이 둘 다 있는가'를 본다 (2026-12-02 점검) ----
+
+def test_has_pick_and_drop은_한쪽만_남은_표를_건너뛰게_한다(step1):
+    """예전 가드 `pick_drop.empty`는 배송만 남은 표(수거 -8 · 배송 +3 → 컷 3에 수거가 모두 잘림)를 통과시켰다.
+    `select_top_unbalanced_st()`가 실제로 이런 표를 돌려준다는 것까지 함께 본다."""
+    both = pd.DataFrame({"rebal_qty": [-4, 3, 5]})
+    assert step1.has_pick_and_drop(both) is True
+
+    for qty in ([3, 5], [-4, -2], [], [0, 0]):
+        assert step1.has_pick_and_drop(pd.DataFrame({"rebal_qty": qty})) is False, qty
+    assert step1.has_pick_and_drop(pd.DataFrame({"rebal_qty": [-8, 3]}).iloc[0:0]) is False
+
+    rebal = pd.DataFrame({
+        "station_id": ["ST0101", "ST0102"], "mu": [0.1, 0.1], "sigma": [1.0, 1.0],
+        "parking_lot": [20, 20], "stock": [18, 2], "target_qty": [10, 5], "rebal_qty": [-8, 3]})
+    info = pd.DataFrame({
+        "station_id": ["ST0101", "ST0102"], "station_name": ["가", "나"],
+        "lat": [36.35, 36.36], "lon": [127.38, 127.39], "parking_lot": [20, 20], "stock": [18, 2]})
+    import io
+    picked = step1.select_top_unbalanced_st(io.StringIO(rebal.to_csv(index=False)), "_05_10", info)
+    assert not picked.empty, "비지 않은 표여야 옛 가드가 통과시켰던 경우다"
+    assert step1.has_pick_and_drop(picked) is False
+
+
+def test_step1_main은_건너뜀을_has_pick_and_drop으로_정한다():
+    """`__main__` 블록의 가드가 `.empty`로 되돌아가지 않는다. 합성 실행(test_pipeline)은 두 쪽이 다 있는 표만 만들어
+    이 분기를 지나지 않으므로, 배선은 구문 트리로 함께 본다."""
+    import ast
+    tree = ast.parse((STEP1 / "top_st_clustering.py").read_text(encoding="utf-8"))
+    main = next(n for n in tree.body if isinstance(n, ast.If) and "__main__" in ast.unparse(n.test))
+    guards = [n for n in ast.walk(main) if isinstance(n, ast.If)
+              and "건너뜀" in ast.unparse(n)]
+    assert guards, "건너뜀 가드가 없다"
+    assert any("has_pick_and_drop(pick_drop)" in ast.unparse(g.test) for g in guards)
+    assert not any(ast.unparse(g.test) == "pick_drop.empty" for g in guards)

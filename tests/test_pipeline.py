@@ -1196,3 +1196,40 @@ def test_회차를_재고_시각으로_정하는_것은_운영_계획뿐이다(t
                                       "--skip-map", "--dry-run"])
     assert run_pipeline.main() == 0
     assert "회차를 주지 않아" not in capsys.readouterr().out
+
+
+# ---- step1: 수거나 배송 한쪽만 남은 회차는 건너뛴다 (2026-12-02 점검) ----
+
+def test_step1은_배송만_남은_회차를_건너뛴다(tmp_path):
+    """🔴 `.empty`만 보던 가드는 **배송만 남은 표**(수거 -8 · 배송 +3, 컷 3에 수거가 모두 잘림)를 통과시켜
+    군집 · 조정으로 흘려보냈다. 실제 스크립트를 격리 DB로 돌려 `[건너뜀]`으로 끝나고(종료 코드 0),
+    후보(`pick_drop`)가 DB에 남지 않는지 본다."""
+    import db
+
+    db_path = tmp_path / "한쪽.db"
+    label = "한쪽만-시험"
+    station_info = pd.DataFrame({
+        "station_id": ["ST0101", "ST0102", "ST0103"], "station_name": ["가", "나", "다"],
+        "lat": [36.35, 36.36, 36.37], "lon": [127.38, 127.39, 127.40],
+        "parking_lot": [20, 20, 20], "stock": [18, 2, 10]})
+    rebalance_plan = pd.DataFrame({
+        "station_id": ["ST0101", "ST0102", "ST0103"], "mu": [0.1] * 3, "sigma": [1.0] * 3,
+        "parking_lot": [20] * 3, "stock": [18, 2, 10], "target_qty": [10, 5, 10],
+        "rebal_qty": [-8, 3, 0]})
+    assert db.save_output("station_info", station_info, run_label=label, db_path=db_path) == 3
+    assert db.save_output("rebalance_plan", rebalance_plan, run_label=label,
+                          duration=DURATION, db_path=db_path) == 3
+
+    env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
+               PBR_DATA_ROOT=str(tmp_path / "data"), PBR_DB_PATH=str(db_path))
+    done = subprocess.run(
+        [sys.executable, "pipeline/step1_cluster/top_st_clustering.py",
+         "--now", label, "--period", "한쪽", "--duration", DURATION],
+        cwd=PROJECT_ROOT, env=env, capture_output=True, text=True,
+        encoding="utf-8", errors="replace")
+
+    assert done.returncode == 0, done.stdout[-1500:] + done.stderr[-1500:]
+    assert f"[건너뜀] {DURATION}" in done.stdout
+    with db.session(db_path) as conn:
+        left = conn.execute("SELECT COUNT(*) FROM pick_drop WHERE run_label = ?", (label,)).fetchone()[0]
+    assert left == 0

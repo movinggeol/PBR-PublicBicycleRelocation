@@ -52,8 +52,9 @@
   + SQLite `pick_drop` 테이블 (이중 기록, [DB_PLAN.md](../DB_PLAN.md) 2단계)
   (station_id, station_name, lat, lon, parking_lot, stock, target_qty, rebal_qty, mu, sigma, cluster, pick_rule)
   · `pick_rule`은 그 회차의 수거를 고른 규칙(`현행` 또는 `K0.7`)이다
-- **건너뜀**: Pick 또는 Drop 후보가 없어 선정 결과가 비면 `[건너뜀]`을 찍고 그 회차는
-  저장하지 않는다. 대여소 정보가 없으면 멈춘다
+- **건너뜀**: Pick 또는 Drop 후보가 없으면 `[건너뜀]`을 찍고 그 회차는 저장하지 않는다. 표가 비었는지가 아니라
+  **수거(`rebal_qty < 0`)와 배송(`> 0`)이 둘 다 있는지**를 본다(`has_pick_and_drop()`). 첫 수거 대여소 하나가 배송 합보다
+  크면 선정이 수거 쪽을 통째로 비워 배송만 남은 표가 나오는데, 그 표도 건너뛴다(2026-12-02 점검). 대여소 정보가 없으면 멈춘다
 
 ### `pick_model.py` (수거 대수 학습, 1.26.375)
 

@@ -143,15 +143,15 @@ def demand_satisfaction(reloc: pd.DataFrame):
     # 운영 식 계획은 |재배치량| > 2인 곳만 고르므로 이런 행이 없다 — K 계획에서만 생긴다.
     temp['improvement_rate'] = (
         temp['improvement'] / temp['bf_imbalance'].where(temp['bf_imbalance'] > 0)).round(2)
-    avg_imp_rate = temp['improvement_rate'].mean(axis=0).round(2)
-    pick_avg_imp_rate = temp.loc[temp['rebal_qty'] < 0, 'improvement_rate'].mean(axis=0).round(2)
-    drop_avg_imp_rate = temp.loc[temp['rebal_qty'] > 0, 'improvement_rate'].mean(axis=0).round(2)
+    avg_imp_rate = np.round(temp['improvement_rate'].mean(axis=0), 2)  # 빈 표의 .mean()은 파이썬 float라 .round()가 죽는다(2026-12-02 점검)
+    pick_avg_imp_rate = np.round(temp.loc[temp['rebal_qty'] < 0, 'improvement_rate'].mean(axis=0), 2)
+    drop_avg_imp_rate = np.round(temp.loc[temp['rebal_qty'] > 0, 'improvement_rate'].mean(axis=0), 2)
 
 
     print("-"*50)
-    print(f"평균 개선률(improvement_rate) : {(100 * avg_imp_rate).round(2)}%")
-    print(f"   - Pick 대상 대여소 평균 개선률: {(100 * pick_avg_imp_rate).round(2)}%")
-    print(f"   - Drop 대상 대여소 평균 개선률: {(100 * drop_avg_imp_rate).round(2)}%")
+    print(f"평균 개선률(improvement_rate) : {np.round(100 * avg_imp_rate, 2)}%")
+    print(f"   - Pick 대상 대여소 평균 개선률: {np.round(100 * pick_avg_imp_rate, 2)}%")
+    print(f"   - Drop 대상 대여소 평균 개선률: {np.round(100 * drop_avg_imp_rate, 2)}%")
     print("-"*50)
 
     return temp

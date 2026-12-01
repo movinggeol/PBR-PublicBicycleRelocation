@@ -456,3 +456,39 @@ def test_demand_satisfaction은_컬럼_순서가_아니라_이름으로_고른�
     assert csv_모양["cluster"].tolist() == [0, 1]        # mu(3.0)를 집으면 안 된다
     assert db_모양["cluster"].tolist() == [0, 1]
     assert csv_모양["improvement"].tolist() == db_모양["improvement"].tolist()
+
+
+# ---- 한쪽만 있거나 개선률이 전부 결측인 후보표도 죽지 않는다 (2026-12-02 점검) ----
+
+def test_demand_satisfaction은_배송만_있는_후보표에서도_죽지_않는다(step4, capsys):
+    """🔴 pandas 3.0.5에서 빈 Series나 전부 결측인 Series의 `.mean()`은 **파이썬 float**를 돌려줘 `.round(2)`가
+    AttributeError를 냈다. 수거 쪽 후보가 비는 표(배송만 · 수거만)에서 `demand_satisfaction()`이 죽었다.
+    `select_top_unbalanced_st()`가 수거 쪽을 통째로 비우면 실제로 이런 표가 생긴다(첫 수거 대여소가 배송 합보다 큰 경우)."""
+    배송만 = _후보_프레임().iloc[[0]].copy()          # rebal_qty +8 하나
+    수거만 = _후보_프레임().iloc[[1]].copy()          # rebal_qty -8 하나
+
+    for 표 in (배송만, 수거만):
+        got = step4.demand_satisfaction(표)
+        assert len(got) == 1
+        assert got["improvement_rate"].notna().all()
+    출력 = capsys.readouterr().out
+    assert "Pick 대상 대여소 평균 개선률: nan%" in 출력, "빈 쪽은 결측으로 찍는다"
+    assert "Drop 대상 대여소 평균 개선률: nan%" in 출력
+
+
+def test_demand_satisfaction은_개선률이_전부_결측이어도_죽지_않는다(step4, capsys):
+    """작업 전 불균형이 0인 곳만 있으면 개선률이 전부 결측이라 전체 평균도 파이썬 float(nan)다."""
+    표 = _후보_프레임()
+    표["stock"] = 표["target_qty"]                     # 불균형 0 → 개선률 정의되지 않음
+    got = step4.demand_satisfaction(표)
+    assert got["improvement_rate"].isna().all()
+    assert "평균 개선률(improvement_rate) : nan%" in capsys.readouterr().out
+
+
+def test_demand_satisfaction의_평균_개선률_출력은_그대로다(step4, capsys):
+    """고친 곳은 빈 경우의 오류뿐이다. 값이 있는 보통의 경우 출력 문자열은 같아야 한다."""
+    step4.demand_satisfaction(_후보_프레임())
+    출력 = capsys.readouterr().out
+    assert "평균 개선률(improvement_rate) : 100.0%" in 출력
+    assert "   - Pick 대상 대여소 평균 개선률: 100.0%" in 출력
+    assert "   - Drop 대상 대여소 평균 개선률: 100.0%" in 출력
