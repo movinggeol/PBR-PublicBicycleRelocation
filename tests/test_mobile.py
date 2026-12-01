@@ -689,3 +689,21 @@ def test_지문이_다르거나_낡은_대조는_쓰지_않는다(client, live, 
     assert _judge(client, source="control").status_code == 404
     check["at"] = at
     assert _judge(client, source="control").status_code == 200
+
+
+def test_관제_대조_기록은_넣을_때_TTL이_지난_항목을_지운다(no_control):
+    """`_remember_control_check`는 쌓기만 했다. 읽을 때만 TTL을 보므로, 서버를 오래 띄워 두면 (실행, 회차)마다
+    타슈 전체 표가 메모리에 남았다(2026-12-02 점검). 이제 넣을 때 낡은 것을 지운다."""
+    import time
+    webapp_app = no_control
+    ttl = webapp_app.CONTROL_CHECK_TTL
+    now = time.time()
+    webapp_app._remember_control_check("옛 계획", "_05_10", "fp1", object(), now - ttl - 60)
+    webapp_app._remember_control_check("낡기 직전", "_05_10", "fp2", object(), now - ttl + 3600)
+    webapp_app._remember_control_check("새 계획", "_10_15", "fp3", object(), now)
+    assert set(webapp_app._control_checks) == {("낡기 직전", "_05_10"), ("새 계획", "_10_15")}, \
+        "TTL이 지난 항목이 남아 있다"
+
+    # 실행·회차가 없으면 기억하지 않는다(그대로).
+    webapp_app._remember_control_check("", "_10_15", "fp", object(), now)
+    assert len(webapp_app._control_checks) == 2

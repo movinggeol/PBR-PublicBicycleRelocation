@@ -100,13 +100,25 @@ def _text(x: float, y: float, body: str, cls: str = "viz-label",
             f'text-anchor="{anchor}">{html.escape(str(body))}</text>')
 
 
+def _is_finite(value) -> bool:
+    """그릴 수 있는 수인가. None·NaN·inf·`pd.NA`처럼 수로 못 읽는 값은 False."""
+    if value is None:
+        return False
+    try:
+        return math.isfinite(float(value))
+    except (TypeError, ValueError):
+        return False
+
+
 def line(labels: Sequence[str], values: Sequence[Optional[float]], *,
          title: str, unit: str = "", width: int = 360, height: int = 150,
          lower_is_better: bool = False, all_ticks: bool = False,
          fmt: Optional[Callable[..., str]] = None) -> str:
     """계열 하나짜리 꺾은선. 실행 순서에 따른 변화를 본다.
 
-    labels: x축 이름(실행 라벨). values: 값(None은 건너뛴다 — 못 잰 지표).
+    labels: x축 이름(실행 라벨). values: 값(None은 건너뛴다 — 못 잰 지표). **NaN·inf도 같게 건너뛴다**
+      (2026-12-02 점검): DB의 빈 지표가 판다스를 거치며 NaN이 되어 들어오는데, 그대로 두면 `_nice_bounds`의
+      `math.floor(nan)`이 ValueError를 내 화면 전체가 500이 됐다.
     lower_is_better: 마지막 값이 좋아졌는지 판정하는 방향만 뒤집는다.
     all_ticks: x축 이름을 **전부** 적는다. 기본은 처음·끝만인데, 그건 실행
       라벨(`2026-08-28 도로실측2`)이 길어 다 적으면 겹치기 때문이다.
@@ -117,7 +129,7 @@ def line(labels: Sequence[str], values: Sequence[Optional[float]], *,
     def show(v):
         return fmt(v) if fmt else f"{_fmt(v, 2)}{unit}"
 
-    pairs = [(i, v) for i, v in enumerate(values) if v is not None]
+    pairs = [(i, v) for i, v in enumerate(values) if _is_finite(v)]
     if len(pairs) < 2:
         return ('<p class="empty">그래프를 그리려면 실행이 2건 이상 필요합니다.</p>')
 

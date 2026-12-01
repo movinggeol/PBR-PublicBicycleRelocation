@@ -50,6 +50,27 @@ def test_line_skips_missing_values_without_breaking():
     assert "<polyline" in svg
 
 
+def test_line_skips_nan_and_inf_like_missing_values():
+    """판다스를 거친 빈 지표는 None이 아니라 NaN이다. NaN을 그대로 넘기면 `_nice_bounds`의
+    `math.floor(nan)`이 ValueError를 내 /kpi 화면 전체가 500이 됐다(2026-12-02 점검).
+    NaN·inf는 None처럼 건너뛰고, 그릴 점이 둘 미만이면 안내를 낸다."""
+    nan, inf = float("nan"), float("inf")
+
+    svg = charts.line(["A", "B", "C"], [nan, 1.0, 3.0], title="테스트")
+    assert svg.count('class="viz-dot"') == 2 and "<polyline" in svg
+    assert "nan" not in svg.lower() and "inf" not in svg.lower(), "좌표에 nan·inf가 새면 안 된다"
+
+    svg = charts.line(["A", "B", "C", "D"], [1.0, inf, -inf, 3.0], title="테스트", unit="분")
+    assert svg.count('class="viz-dot"') == 2
+
+    assert "실행이 2건 이상" in charts.line(["a", "b"], [nan, 1], title="테스트")
+    assert "실행이 2건 이상" in charts.line(["a", "b"], [nan, nan], title="테스트")
+    # 판다스가 주는 값(numpy 실수·pd.NA)도 같다.
+    import numpy as np
+    assert "실행이 2건 이상" in charts.line(["a", "b"], [np.float64("nan"), pd.NA], title="테스트")
+    assert charts.line(["a", "b"], [np.float64(1.0), np.float64(2.0)], title="테스트").count("viz-dot") == 2
+
+
 def test_line_needs_two_points():
     assert "실행이 2건 이상" in charts.line(["A"], [1.0], title="테스트")
     assert "실행이 2건 이상" in charts.line(["A", "B"], [1.0, None], title="테스트")

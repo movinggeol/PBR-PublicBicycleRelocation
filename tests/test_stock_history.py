@@ -445,6 +445,81 @@ def test_경계일_기대는_창을_바꾼_시각으로_나눠_센다():
     assert slots[0] == datetime(2026, 9, 14, 7, 0) and slots[-1] == datetime(2026, 9, 14, 23, 50)
 
 
+def _expected_slots_minutewise(day: date, until: datetime = None) -> list:
+    """옛 `expected_slots_on` 구현 사본(2026-12-02 전) — 하루 1,440분을 한 분씩 돌며 그 시각의 창을 묻는다.
+
+    새 구현(창이 바뀐 시각으로 하루를 잘라 구간마다 격자를 센다)이 **같은 결과**를 내는지 대조하는
+    기준이다. 느린 대신 정의 그대로라 틀릴 곳이 없다. 지우지 마라: 이 사본이 정의다."""
+    slots = []
+    t = datetime.combine(day, time(0, 0))
+    stop = t + timedelta(days=1)
+    if until is not None:
+        stop = min(stop, until + timedelta(seconds=1))
+    while t < stop:
+        start, end, interval = collector.window_at(t)
+        anchor = datetime.combine(day, start)
+        if start <= t.time() <= end and (t - anchor) % timedelta(minutes=interval) == timedelta(0):
+            slots.append(t)
+        t += timedelta(minutes=1)
+    return slots
+
+
+def test_기대_슬롯은_옛_분_단위_구현과_130일_내내_같다():
+    """`/collect`가 3.2초였다: 날짜마다 1,440분을 한 분씩 돌아 90일이면 12만 9,600번 창을 물었다(2026-12-02 점검).
+    새 구현은 창이 바뀐 시각으로 하루를 잘라 구간마다 격자를 센다(956ms → 54ms). **결과는 같아야 한다.**
+    창이 바뀐 날(08-27 · 09-03 · 09-14)을 포함한 130일을, `until`을 여러 값으로 바꿔 대조한다."""
+    first = date(2026, 8, 20)
+    days = [first + timedelta(days=i) for i in range(130)]
+    boundary = {date(2026, 8, 27), date(2026, 9, 3), date(2026, 9, 14)}
+    assert boundary <= set(days), "경계일이 대조에서 빠졌다"
+
+    for day in days:
+        assert collector.expected_slots_on(day) == _expected_slots_minutewise(day), day
+    # `until`: 진행 중인 오늘을 세는 경로. 하루의 처음·창 경계 앞뒤·초와 마이크로초가 붙은 값·하루 밖까지.
+    for day in sorted(boundary) + [date(2026, 8, 26), date(2026, 9, 15), date(2026, 12, 2)]:
+        midnight = datetime.combine(day, time(0, 0))
+        untils = [
+            midnight - timedelta(days=1), midnight - timedelta(seconds=1), midnight,
+            midnight + timedelta(seconds=30), midnight + timedelta(minutes=1),
+            datetime.combine(day, time(6, 59, 59)), datetime.combine(day, time(7, 0)),
+            datetime.combine(day, time(9, 0)),
+            datetime.combine(day, time(14, 45, 59)), datetime.combine(day, time(14, 46)),
+            datetime.combine(day, time(14, 46, 0, 500000)), datetime.combine(day, time(14, 47)),
+            datetime.combine(day, time(17, 26, 59, 999999)), datetime.combine(day, time(17, 27)),
+            datetime.combine(day, time(17, 28)), datetime.combine(day, time(23, 9, 59)),
+            datetime.combine(day, time(23, 10)), datetime.combine(day, time(23, 50)),
+            datetime.combine(day, time(23, 59, 59, 999999)), midnight + timedelta(days=1),
+            midnight + timedelta(days=3),
+        ]
+        for until in untils:
+            assert collector.expected_slots_on(day, until=until) == _expected_slots_minutewise(day, until),                 (day, until)
+
+
+def test_기대_슬롯은_창_이력이_바뀌어도_옛_구현과_같다(monkeypatch):
+    """위 대조는 지금 이력(세 번 바뀜)만 본다. 이력에 새 줄이 붙거나 바뀐 시각에 초가 있어도, 같은 분에 둘이
+    겹쳐도, 간격이 10분이 아니어도 같은 결과여야 한다 — 창을 바꿀 때마다 이 함수를 다시 믿을 수 있어야 한다."""
+    import random
+
+    rng = random.Random(20261202)
+    day = date(2026, 12, 2)
+    for _ in range(60):
+        marks = sorted({datetime.combine(day, time(rng.randrange(0, 24), rng.randrange(0, 60),
+                                                    rng.choice((0, 0, 30)), rng.choice((0, 0, 1))))
+                        for _ in range(rng.randrange(0, 5))})
+        marks += [datetime.combine(day - timedelta(days=2), time(12, 0))]      # 하루 앞선 변경
+        history = tuple(
+            (since, time(h := rng.randrange(0, 12), rng.choice((0, 0, 15))),
+             time(rng.randrange(max(h, 12), 24), rng.choice((0, 50))), rng.choice((5, 10, 10, 15, 60)))
+            for since in sorted(marks))
+        monkeypatch.setattr(collector, "WINDOW_HISTORY", history)
+        for until in (None, datetime.combine(day, time(rng.randrange(0, 24), rng.randrange(0, 60), 30))):
+            assert collector.expected_slots_on(day, until=until) == _expected_slots_minutewise(day, until),                 (history, until)
+    # 시작이 분 사이에 있으면(초가 붙은 창) 옛 구현은 슬롯이 하나도 안 잡힌다 — 그대로여야 한다.
+    monkeypatch.setattr(collector, "WINDOW_HISTORY",
+                        ((datetime(2026, 12, 1, 0, 0), time(7, 0, 30), time(22, 0), 10),))
+    assert collector.expected_slots_on(day) == _expected_slots_minutewise(day) == []
+
+
 def test_경계일에_창_밖_틱이_빈자리를_메우지_않는다(history_dir):
     """🔴 실제로 났다 — 09-14가 100틱 · 기대 97로 `온전`이라 표시됐다(2026-09-22 확인).
 

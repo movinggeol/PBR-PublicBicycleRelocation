@@ -52,6 +52,23 @@ def test_guide_shows_live_settings(client):
     assert f"{int(round(TIME_BUDGET_MINUTES))}분" in html
 
 
+def test_재고_수집_간격은_설정값을_따른다(client, monkeypatch):
+    """안내가 '10분마다'를 박아 두면 수집 간격(`STOCK_TICK_MINUTES`)을 바꾼 날 거짓말이 된다(2026-12-02 점검).
+    라우트가 넘긴 값을 그대로 쓰는지 값을 바꿔 본다."""
+    import project_config
+    from webapp import app as app_module
+
+    # 시간 길이는 템플릿이 숫자에 '분'을 붙이지 않고 `dur` 필터(`format_minutes`)로 쓴다(test_time_format이 지킨다).
+    assert f"<b>{project_config.format_minutes(project_config.STOCK_TICK_MINUTES)}마다</b>"         in client.get("/guide").text
+
+    monkeypatch.setattr(app_module, "STOCK_TICK_MINUTES", 7)
+    html = client.get("/guide").text
+    assert "<b>7분마다</b>" in html and "<b>10분마다</b>" not in html
+
+    monkeypatch.setattr(app_module, "STOCK_TICK_MINUTES", 90)       # 필터가 시간 표기를 따른다
+    assert "<b>1시간 30분마다</b>" in client.get("/guide").text
+
+
 def test_guide_travel_time_sentence_follows_the_switch(client, monkeypatch):
     """`USE_ROAD_MODEL`을 양쪽으로 두고 안내가 각자 맞는 문장을 내는지 본다 (1.26.272)."""
     from webapp import app as app_module

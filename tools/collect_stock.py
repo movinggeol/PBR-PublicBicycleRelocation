@@ -216,18 +216,43 @@ def expected_slots_on(day: date, until: Optional[datetime] = None) -> list:
     창이 그날 안에서 바뀌었으면 바뀌기 전은 옛 창, 뒤는 새 창으로 센다. `until`을
     주면 그 시각까지만 — 진행 중인 오늘을 하루치 기대로 세면 아직 오지 않은 틱이
     결측으로 잡혀 결손 합계가 시각마다 흐른다(2026-09-22 확인).
+
+    **하루를 창이 바뀐 시각(`WINDOW_HISTORY`)으로 잘라 구간마다 격자를 바로 센다**(2026-12-02 점검).
+    예전에는 하루 1,440분을 한 분씩 돌며 창을 물었다 — `/collect`가 90일치를 셀 때 12만 9,600번이라
+    점검에서 956ms, 다시 잰 값 754ms였고, 구간으로 세면 54ms · 10ms다. 결과는 같다: `window_at(t)`는 `WINDOW_HISTORY`의 시각에서만
+    바뀌므로 한 구간 안에서는 창이 일정하고, 그 안의 슬롯은 `시작 + 간격의 배수`이면서 `시작 이상
+    끝 이하`인 분이다(`tests/test_stock_history.py`가 옛 구현 사본과 대조한다).
     """
-    slots = []
-    t = datetime.combine(day, clock(0, 0))
-    stop = t + timedelta(days=1)
+    one_minute = timedelta(minutes=1)
+    day_start = datetime.combine(day, clock(0, 0))
+    stop = day_start + timedelta(days=1)
     if until is not None:
         stop = min(stop, until + timedelta(seconds=1))
-    while t < stop:
-        start, end, interval = window_at(t)
+    if stop <= day_start:
+        return []
+
+    # 창이 바뀌는 분. 옛 구현이 보는 시각은 **분 격자**뿐이므로, 바뀐 시각이 분 사이에 있으면 다음 분부터 새 창이다.
+    cuts = {day_start}
+    for since, *_ in WINDOW_HISTORY:
+        if day_start < since < stop:
+            cut = day_start - ((day_start - since) // one_minute) * one_minute      # 분 단위 올림
+            if cut < stop:
+                cuts.add(cut)
+    bounds = sorted(cuts) + [stop]
+
+    slots = []
+    for seg_lo, seg_hi in zip(bounds, bounds[1:]):
+        start, end, interval = window_at(seg_lo)
         anchor = datetime.combine(day, start)
-        if start <= t.time() <= end and (t - anchor) % timedelta(minutes=interval) == timedelta(0):
+        if (anchor - day_start) % one_minute:       # 시작이 분 격자 위에 없으면 슬롯이 하나도 안 잡힌다
+            continue
+        step = timedelta(minutes=interval)
+        last = datetime.combine(day, end)
+        # 구간 시작 이상인 첫 격자 칸(anchor + 간격의 배수)
+        t = anchor + -((anchor - max(seg_lo, anchor)) // step) * step
+        while t <= last and t < seg_hi:
             slots.append(t)
-        t += timedelta(minutes=1)
+            t += step
     return slots
 
 

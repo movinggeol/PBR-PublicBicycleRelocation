@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -45,6 +46,28 @@ from webapp import store
 # 모두 매일 돈다 — 그 기준이면 금요일 밤에 멈춰도 월요일까지 아무 말이 없다.
 STALLED_DAYS_DAILY = 2
 STALLED_DAYS_WEEKDAYS = 4
+
+# 등록된 작업을 되읽는 `registered_args()`는 `schtasks`를 하위 프로세스로 띄워(요청마다 약 83ms) 화면을 열 때마다 불렀다.
+# 등록은 사람이 `collector.ps1 install`을 돌릴 때만 바뀌므로 짧게 기억한다(2026-12-02 점검). 다시 등록한 뒤 최대
+# 이 초만큼 옛 창이 보인다. 열쇠는 **함수 객체**다: 시험이 수집기 대역을 바꿔 끼워도 옛 답을 돌려주지 않는다.
+REGISTERED_ARGS_TTL = 60.0
+_registered_cache: dict = {"fn": None, "at": 0.0, "value": None}
+
+
+def reset_cache() -> None:
+    """등록 되읽기 기억을 비운다(시험이 쓴다)."""
+    _registered_cache.update(fn=None, at=0.0, value=None)
+
+
+def _registered_args(tool) -> Optional[dict]:
+    """`tool.registered_args()`를 `REGISTERED_ARGS_TTL`초 동안 기억한다. 예외는 기억하지 않고 그대로 올린다."""
+    fn = tool.registered_args
+    now = time.monotonic()
+    if _registered_cache["fn"] is fn and now - _registered_cache["at"] < REGISTERED_ARGS_TTL:
+        return _registered_cache["value"]
+    value = fn()
+    _registered_cache.update(fn=fn, at=now, value=value)
+    return value
 
 
 def _tool():
@@ -86,7 +109,7 @@ def _window(readonly: bool = False) -> tuple:
                 "열람 전용 사본: 수집 PC에 등록된 창", True)
     found = None
     try:
-        found = tool.registered_args()
+        found = _registered_args(tool)
     except Exception:
         found = None
     if found:

@@ -73,6 +73,7 @@ _heatmap_cache: dict = {}
 def reset_cache() -> None:
     """파이프라인이 끝났을 때·테스트에서 캐시를 비운다."""
     _heatmap_cache.clear()
+    store.reset_net_stamps()
 
 
 def _weighted(frame: pd.DataFrame, column: str,
@@ -186,7 +187,8 @@ def _compare_key(condition: dict) -> tuple:
     return tuple(condition[key] for key in COMPARE_KEYS)
 
 
-def comparable_previous(rows: pd.DataFrame, runs: pd.DataFrame, label: str) -> dict:
+def comparable_previous(rows: pd.DataFrame, runs: pd.DataFrame, label: str,
+                        order: Optional[list] = None) -> dict:
     """헤드라인 증감을 견줄 **같은 조건의 앞선 실행** (1.26.284).
 
     예전 `/kpi`는 '직전'을 기록 시각만으로 골랐다 — 휴일 계획을 평일 계획과 견줘
@@ -209,11 +211,15 @@ def comparable_previous(rows: pd.DataFrame, runs: pd.DataFrame, label: str) -> d
     "baseline_condition": 짝의 조건 또는 None, "reason": None | "day_type_unknown" | "no_match"}`.
     짝이 없으면 화면은 증감을 비우고 **왜 비었는지** 말한다(점검 기록 4장 — 판정할 수 없으면
     모른다고 한다). 조건표는 한 번에 만든다(`run_conditions` — 실행마다 다시 거르지 않는다).
+
+    `order`(최신순 라벨)를 주면 다시 세지 않는다 — `/kpi`가 이미 `store.kpi_run_labels()`로 한 번 구했다
+    (2026-12-02 점검). 주지 않으면 예전처럼 `store.kpi_run_order()`로 센다.
     """
-    created = {}
-    if not runs.empty and "created_at" in runs:
-        created = dict(zip(runs["run_label"], runs["created_at"]))
-    order = store.kpi_run_order(rows, created)
+    if order is None:
+        created = {}
+        if not runs.empty and "created_at" in runs:
+            created = dict(zip(runs["run_label"], runs["created_at"]))
+        order = store.kpi_run_order(rows, created)
     conditions = run_conditions(rows, runs, list(dict.fromkeys([label, *order])))
     condition = conditions[str(label)]
     result = {"label": None, "condition": condition, "baseline_condition": None, "reason": None}
@@ -241,7 +247,7 @@ def lower_is_better(column: str) -> bool:
     return next((flag for name, *_rest, flag in TRENDS if name == column), False)
 
 
-def _runs_in_order(rows: pd.DataFrame) -> list:
+def _runs_in_order(rows: pd.DataFrame, order: Optional[list] = None) -> list:
     """실행 라벨을 **오래된 것부터**. 라벨은 사람이 붙인 이름이라 사전순은 뜻이 없다.
 
     `/kpi` 표·헤드라인과 같은 `store.kpi_run_order()`를 거꾸로 쓴다(1.26.283 검토) —
@@ -250,12 +256,14 @@ def _runs_in_order(rows: pd.DataFrame) -> list:
     """
     if rows.empty:
         return []
-    return list(reversed(store.kpi_run_order(rows)))
+    return list(reversed(store.kpi_run_order(rows) if order is None else order))
 
 
-def trends(rows: pd.DataFrame, limit: int = 12) -> list:
-    """실행 축 꺾은선용 데이터. 값이 2건 미만인 지표는 아예 내지 않는다."""
-    labels = _runs_in_order(rows)[-limit:]
+def trends(rows: pd.DataFrame, limit: int = 12, order: Optional[list] = None) -> list:
+    """실행 축 꺾은선용 데이터. 값이 2건 미만인 지표는 아예 내지 않는다.
+
+    `order`는 `rows`에 있는 실행의 **최신순** 라벨이다(`store.kpi_run_labels`) — 주면 다시 세지 않는다."""
+    labels = _runs_in_order(rows, order)[-limit:]
     if len(labels) < 2:
         return []
 
@@ -398,9 +406,10 @@ def demand_heatmap(period: str) -> dict:
     대여소별로 쪼개지 않는 이유는 한 칸이 대여소 하나짜리 표본이 되어 잡음만
     커지기 때문이다(계절 배율을 도시 전체로 구하는 것과 같은 이유).
     """
-    # 열쇠에 DB 파일의 수정 시각을 넣는다 — 완료 훅(1.26.262)은 웹 작업만 잡아서
-    # CLI로 순수요를 다시 계산하면 옛 그림이 영영 남았다(1.26.273).
-    key = (period, store.db_stamp())
+    # 열쇠는 **이 기간 순수요의 내용 지문**이다 — 완료 훅(1.26.262)은 웹 작업만 잡아서 CLI로 순수요를
+    # 다시 계산하면 옛 그림이 영영 남았다(1.26.273). 그때는 DB 파일의 수정 시각을 열쇠로 썼는데, 재고
+    # 수집기가 10분마다 쓸 때마다 깨져 순수요가 그대로여도 약 780ms를 다시 썼다(2026-12-02 점검).
+    key = (period, store.net_demand_stamp(period))
     if key in _heatmap_cache:
         return _heatmap_cache[key]
 

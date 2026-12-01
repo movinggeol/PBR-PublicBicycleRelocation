@@ -179,6 +179,33 @@ def test_unknown_run_label_returns_404(client):
     assert res.status_code == 404
 
 
+def test_회차만_주고_최신_실행에_그_회차가_없으면_사실대로_말한다(client):
+    """`?duration=`만 주면 최신 실행 하나에서 그 회차를 찾는다. 최신 실행에 그 회차가 없을 뿐인데
+    "파이프라인을 먼저 실행하세요"라고 답했다(2026-12-02 점검). 이미 실행된 저장소에서 틀린 안내다.
+    404는 그대로이고 문구만: 최신 실행에 그 회차가 없다는 사실과 run_label 지정 안내."""
+    other = next(d for d in DURATIONS if d != DURATION)
+    res = client.get("/api/stations", params={"duration": other})
+    assert res.status_code == 404
+    detail = res.json()["detail"]
+    assert "파이프라인을 먼저 실행하세요" not in detail
+    assert NEW in detail and other in detail, "어느 실행에 어느 회차가 없는지 밝혀야 한다"
+    assert "run_label" in detail, "다른 실행을 보는 방법을 안내해야 한다"
+
+    # run_label을 주고 그 회차가 있으면 200 (안내대로 하면 된다).
+    ok = client.get("/api/stations", params={"run_label": NEW, "duration": DURATION})
+    assert ok.status_code == 200
+
+
+def test_저장소가_비어_있으면_파이프라인을_먼저_실행하라고_안내한다(tmp_path, monkeypatch):
+    """위 문구 수정이 진짜 빈 저장소의 안내까지 바꾸면 안 된다."""
+    monkeypatch.setenv("PBR_DB_PATH", str(tmp_path / "empty.db"))
+    with TestClient(app) as c:
+        for params in ({}, {"duration": DURATION}):
+            res = c.get("/api/stations", params=params)
+            assert res.status_code == 404
+            assert "파이프라인을 먼저 실행하세요" in res.json()["detail"]
+
+
 def test_pipeline_runs_lists_history(client):
     body = client.get("/api/pipeline-runs").json()
 
@@ -732,6 +759,62 @@ def test_지표_표는_최근_실행이_위이고_한_실행_안은_하루_순�
     assert 'id="kpi-runs-table" data-row-limit="12"' in html, "72행 표가 접히지 않는다"
     first_row = _between(table, "<tbody>", "</tr>")
     assert PLAN_NEW in first_row, "표 첫 행이 히어로의 '가장 최근 실행'과 다르다"
+
+
+def test_실행_순서는_한_요청에서_한_번만_세고_결과는_같다(runs_client, monkeypatch):
+    """`/kpi`가 `kpi_run_order()`를 4번(그때마다 `runs`를 읽는다), `/`가 `store.kpi()`를 2번 불렀다(2026-12-02 점검).
+    `store.kpi()`가 이미 최신순으로 세운 표에서 순서를 꺼내 넘긴다. **결과는 다시 센 것과 같아야 한다**:
+    같은 라벨을 다시 돌려 기록 시각과 계산 시각이 갈리는 경우까지 포함해 옛 계산과 대조한다."""
+    from webapp import app as app_module
+    from webapp import kpi_view, store
+
+    with db.session() as conn:
+        db.ensure_fleet(conn)
+        for d in DURATIONS[:3]:                       # 옛 계획을 같은 라벨로 다시 돌린다(계산 시각만 새로워진다)
+            db.ensure_run(conn, PLAN_OLD, duration=d)
+            db.save_kpi(conn, PLAN_OLD, d, {"stations": 10, "clusters": 1,
+                                            "vehicles_used": 1, "bikes_moved": 5})
+
+    # (1) 결과가 같다: 표에서 꺼낸 순서 == 옛 방식으로 다시 센 순서, 그것을 받은 두 계산도 같다.
+    rows = store.kpi()
+    runs = store.run_labels()
+    assert store.kpi_run_labels(rows) == store.kpi_run_order(rows) == app_module._kpi_labels_newest_first(rows)
+    assert store.kpi_run_labels(store.kpi(run_label=PLAN_OLD)) == [PLAN_OLD]
+    assert store.kpi_run_labels(store.kpi(run_label="없는실행")) == []
+    order = store.kpi_run_labels(rows)
+    for label in order:
+        assert kpi_view.comparable_previous(rows, runs, label, order=order)             == kpi_view.comparable_previous(rows, runs, label), label
+    assert kpi_view.trends(rows, order=order) == kpi_view.trends(rows)
+    one = rows[rows["run_label"] == PLAN_NEW].reset_index(drop=True)
+    assert kpi_view.trends(one, order=[PLAN_NEW]) == kpi_view.trends(one) == []
+
+    # (2) 화면 결과가 같다: 순서를 다시 세게 한 쪽(옛 방식)과 `/kpi` 본문이 같다.
+    fast = runs_client.get("/kpi").text
+    real_labels = store.kpi_run_labels
+    monkeypatch.setattr(store, "kpi_run_labels", lambda frame: store.kpi_run_order(frame))
+    slow = runs_client.get("/kpi").text
+    monkeypatch.setattr(store, "kpi_run_labels", real_labels)
+    assert fast == slow, "순서를 한 번만 세게 바꿨더니 /kpi 화면이 달라졌다"
+
+    # (3) 세는 횟수: `/kpi`는 `store.kpi()` 안의 한 번뿐, `/`는 `store.kpi()` 한 번.
+    calls = {"order": 0, "kpi": 0}
+    real_order, real_kpi = store.kpi_run_order, store.kpi
+
+    def counting_order(*a, **k):
+        calls["order"] += 1
+        return real_order(*a, **k)
+
+    def counting_kpi(*a, **k):
+        calls["kpi"] += 1
+        return real_kpi(*a, **k)
+
+    monkeypatch.setattr(store, "kpi_run_order", counting_order)
+    monkeypatch.setattr(store, "kpi", counting_kpi)
+    assert runs_client.get("/kpi").status_code == 200
+    assert calls == {"order": 1, "kpi": 1}, f"/kpi가 순서를 다시 센다: {calls}"
+    calls.update(order=0, kpi=0)
+    assert runs_client.get("/").status_code == 200
+    assert calls["kpi"] == 1 and calls["order"] == 1, f"/가 같은 표를 다시 읽는다: {calls}"
 
 
 def test_같은_라벨을_다시_돌려도_최신은_한_기준이다(runs_client):

@@ -163,6 +163,18 @@ def kpi_run_order(rows: pd.DataFrame, created: Optional[dict] = None) -> list:
     return order["run_label"].tolist()
 
 
+def kpi_run_labels(rows: pd.DataFrame) -> list:
+    """`kpi()`가 돌려준 표에서 실행 라벨을 **최신순**으로. 다시 셈하지 않는다 (2026-12-02 점검).
+
+    `kpi()`는 행을 `kpi_run_order()`의 순서(실행 순위, 한 실행 안은 하루 순서)로 세워 주므로, 라벨이 처음
+    나오는 순서가 곧 그 순서다. 예전에는 한 요청에서 이 순서를 `/kpi`가 4번, `/`가 3번 다시 셌다(그때마다
+    `runs`를 한 번 더 읽는다). **`kpi()`가 세운 표에만 쓴다** — 임의의 표는 `kpi_run_order()`로 센다.
+    """
+    if rows.empty or "run_label" not in rows:
+        return []
+    return list(dict.fromkeys(rows["run_label"].tolist()))
+
+
 def _kpi_newest_first(rows: pd.DataFrame, created: Optional[dict] = None) -> pd.DataFrame:
     """지표 행을 **최근 실행이 위, 한 실행 안에서는 하루 순서대로** 세운다(1.26.283)."""
     if rows.empty or "run_label" not in rows:
@@ -698,6 +710,51 @@ def db_stamp() -> Optional[float]:
         return db.active_db_path().stat().st_mtime
     except OSError:
         return None
+
+
+# 기간별 순수요 지문의 기억: {기간: (그때의 DB 파일 수정 시각, 지문)}. 아래 `net_demand_stamp` 참고.
+_net_stamps: dict = {}
+
+
+def reset_net_stamps() -> None:
+    """지문 기억을 비운다(`kpi_view.reset_cache()`와 시험이 쓴다)."""
+    _net_stamps.clear()
+
+
+def net_demand_stamp(period: str) -> Optional[tuple]:
+    """한 기간의 `net_demand` **내용 지문** — 히트맵 캐시의 열쇠다 (2026-12-02 점검).
+
+    예전 열쇠는 DB 파일의 수정 시각이었다. 재고 수집기가 10분마다 같은 파일에 쓰므로 순수요는 그대로인데도
+    열쇠가 깨져, 열 때마다 히트맵을 새로 만들었다(약 780ms). 지문은 이 기간의 행만 본다:
+    `(행 수, MAX(rowid), SUM(rowid), 시간 열별 가중합)`. **값의 합까지 넣는 이유**: `db.save_frame`은 기간의 행을
+    지우고 다시 넣는데, 그 기간이 표의 맨 끝이면 같은 모양(행 수·rowid)으로 다시 쓰인다 — `tools/rebuild_net_demand.py`가
+    값만 바꿔 다시 계산한 경우 행 수·rowid만으로는 옛 그림이 남는다(1.26.273이 막은 바로 그 사고). 순수요는 대여와
+    반납이 상쇄돼 열 합이 0에 가깝기 쉬워 **그냥 합이면 값이 달라져도 같을 수 있으므로**, 행 위치로 가중한다
+    (`값 × (rowid % 1009 + 1)`): 값이 바뀌거나 자리가 바뀌면 합이 달라진다.
+
+    비용을 아끼려고 지문을 매번 셈하지 않는다: **DB 파일의 수정 시각이 달라졌을 때만** 다시 셈한다(그 사이에
+    쓰기가 없었으면 내용도 그대로다). 예전 열쇠가 바뀌는 때와 같으므로 낡은 그림을 낼 가능성은 늘지 않고,
+    수집기가 쓴 직후 한 번은 지문(약 140ms)만 셈하고 그림(약 780ms)은 다시 만들지 않는다.
+    읽지 못하면 None.
+    """
+    stamp = db_stamp()
+    kept = _net_stamps.get(period)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    try:
+        with db.session() as conn:
+            hours = [r[1] for r in conn.execute("PRAGMA table_info(net_demand)") if r[1].startswith("net_")]
+            sums = "".join(f", TOTAL({c} * (rowid % 1009 + 1))" for c in hours)
+            row = conn.execute(
+                f"SELECT COUNT(*), MAX(rowid), SUM(rowid){sums} FROM net_demand WHERE period = ?",
+                (period,)).fetchone()
+        fingerprint = tuple(row)
+    except Exception as err:
+        print(f"[경고] 순수요 지문 조회 실패: {type(err).__name__}: {err}")
+        return None
+    _net_stamps.clear()                 # 기간이 바뀌면 옛 기간의 기억은 쓸 일이 없다
+    _net_stamps[period] = (stamp, fingerprint)
+    return fingerprint
 
 
 def time_budgets() -> dict:

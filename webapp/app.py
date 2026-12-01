@@ -35,6 +35,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Redirect
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.gzip import GZipMiddleware
 
 from project_config import (ROAD_FIXED_SEC_WEEKDAY, ROAD_SPEED_KMPH_WEEKDAY, USE_ROAD_MODEL,
     DAY_TYPE_AUTO, DAY_TYPE_LABELS, DAY_TYPES, DEFAULT_DAY_TYPE,
@@ -45,7 +46,7 @@ from project_config import (ROAD_FIXED_SEC_WEEKDAY, ROAD_SPEED_KMPH_WEEKDAY, USE
     available_periods, format_estimate, format_minutes, format_seconds, latest_period,
     normalize_day_type, normalize_fleet_size, normalize_per_round,
     normalize_period, resolve_day_type,
-    DEFAULT_NOW, DEPART_LEAD_MINUTES, auto_duration,
+    DEFAULT_NOW, DEPART_LEAD_MINUTES, STOCK_TICK_MINUTES, auto_duration,
 )
 import mapviz
 import tashu
@@ -173,6 +174,18 @@ async def same_origin_guard(request: Request, call_next):
     return await call_next(request)
 
 
+# ---------------- 응답 압축 (2026-12-02 점검) ----------------
+
+# 화면 HTML이 170~610KB라(인라인 SVG·표) 압축하면 4~7배 줄어든다. 폰으로 현장 앱을 여는 와이파이와 인터넷에 열린
+# 열람 서버(Caddy가 앞단에서도 `encode`하지만 사설망의 `python -m webapp`에는 앞단이 없다)에서 체감이 크다.
+# 1KB 미만(리다이렉트·짧은 JSON)은 압축하지 않는다. 이 앱에는 흘려보내는 응답(SSE·스트리밍)이 없다: 실행 로그는
+# 3초마다 `/api/runs/{id}`를 받는 폴링이고, Starlette는 `text/event-stream`과 206 부분 응답을 압축에서 뺀다.
+# 마지막에 더해 **가장 바깥**에 둔다(열람 전용·출처 검사의 오류 화면도 압축된다).
+# 압축 단계는 6이다(Starlette 기본 9는 같은 쪽을 2배 오래 압축하고 크기는 2%만 더 줄인다: 지표 화면 608KB가
+# 단계 6에서 83KB·12.5ms, 단계 9에서 81KB·21ms, 2026-12-02 실측).
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
+
+
 # ---------------- 오류 화면 ----------------
 
 # 사람이 보는 화면에 날 JSON을 띄우지 않는다. 예전에는 산출물이 정리된 뒤 옛
@@ -248,16 +261,20 @@ def server_error(request: Request, exc: Exception):
     한 줄 *"Internal Server Error"* 였다 — 내비도 돌아갈 링크도 없고, 무엇이
     잘못됐는지 로그를 열어야만 알 수 있었다. 규칙은 같다: 사람에게는 화면,
     API·fetch에는 JSON. 원인은 서버 로그에 그대로 남긴다.
+
+    열람 전용(`PBR_READONLY=1`, 인터넷에 열린 서버)에서는 **예외 이름만** 보인다 (2026-12-02 점검).
+    예외 문구에는 파일 경로·SQL·내부 값이 들어 있을 수 있어 방문자에게 그대로 내면 서버 구조가 샌다.
+    API 쪽 JSON은 예전부터 이름만 냈다. 평소(로컬 운영)는 운영자가 원인을 바로 읽도록 문구를 그대로 둔다.
     """
     traceback.print_exception(exc)
     if not _wants_html(request):
         return JSONResponse(
             {"detail": f"서버 오류: {type(exc).__name__}"}, status_code=500)
+    shown = type(exc).__name__ if readonly_enabled() else f"{type(exc).__name__}: {exc}"[:300]
     return templates.TemplateResponse(
         request, "error.html",
         {"code": 500, "title": ERROR_TITLES[500],
-         "detail": f"{type(exc).__name__}: {exc}"[:300]
-                   + " (서버 로그에 자세한 내용이 있습니다)"},
+         "detail": shown + " (서버 로그에 자세한 내용이 있습니다)"},
         status_code=500)
 
 
@@ -469,13 +486,17 @@ def _estimate_note(job) -> Optional[str]:
     return "EDA는 기록이 없어 빠졌습니다" if job.estimate.get("eda_unknown") else None
 
 
-def _typical_vehicles() -> Optional[int]:
+def _typical_vehicles(rows=None) -> Optional[int]:
     """회차당 실제로 나간 차량 수의 중앙값. 기록이 없으면 None.
 
     1.19.1부터 대수는 회차의 작업량이 정하므로 **고정값을 안내에 적을 수 없다.**
     "보통 몇 대가 나가나"는 지난 실행에서 뽑아 보여준다.
+
+    `rows`(`store.kpi()`의 표)를 주면 다시 읽지 않는다 — 현황판(`/`)이 같은 표를 이미 읽었다
+    (한 요청에서 두 번 읽던 것을 한 번으로, 2026-12-02 점검).
     """
-    rows = store.kpi()
+    if rows is None:
+        rows = store.kpi()
     if rows.empty or "vehicles_used" not in rows:
         return None
     # 최근 것부터 20건만 본다. run_label은 사람이 붙이는 이름이라 정렬 기준이 못 되고,
@@ -725,7 +746,8 @@ def _home_context() -> dict:
     if not rows.empty:
         # 가장 최근 실행 하나를 회차 합계로 접는다. 회차마다 한 줄씩 쌓이므로
         # 마지막 run_label의 행을 모두 모아야 '그 실행'이 된다.
-        order = _runs_newest_first(rows)
+        # `store.kpi()`가 이미 최신순으로 세워 준 표라 라벨의 첫 등장 순서가 곧 최신순이다(다시 세지 않는다).
+        order = store.kpi_run_labels(rows)
         if order:
             part = rows[rows["run_label"] == order[0]]
             # 결품 시간은 **회차 하나 안의 대여소·일 평균**이라 회차끼리 더하면
@@ -781,7 +803,7 @@ def _home_context() -> dict:
         "estimate_one": _estimate_minutes(1),
         "running_minutes": _running_estimate_minutes(running),
         "running_note": _estimate_note(running),   # 진행 화면과 같은 말 — EDA를 예상에 못 넣었을 때
-        "typical_vehicles": _typical_vehicles(),
+        "typical_vehicles": _typical_vehicles(rows),
     }
 
 
@@ -814,6 +836,9 @@ def _kpi_labels_newest_first(rows) -> list:
     히어로와 표 첫 행이 서로 다른 '최신'을 말했다. 1.26.283부터 `store.kpi()`가 같은
     규칙(`store.kpi_run_order`)으로 행을 세우고, 그 기준은 실행 칩과 같은
     `runs.created_at`이다(`runs`에 없는 옛 라벨만 `computed_at`).
+
+    임의의 표를 세우는 정의다(시험이 대조한다). `/kpi` 화면은 `store.kpi()`가 이미 세운 표에서
+    `store.kpi_run_labels()`로 순서를 꺼내 쓴다 — 한 요청에서 다시 세지 않으려는 것이다(2026-12-02 점검).
     """
     return _runs_newest_first(rows)
 
@@ -955,24 +980,38 @@ def create_run(
         if value:
             args.extend([flag, value])
 
-    # 원천 CSV는 **그 기간이 DB에 없을 때만** 읽힌다(db.read_rental_source).
-    # 그때 파일이 없으면 step0가 수집을 다 마친 뒤에야 죽는다 — 실행 이름과
-    # 같은 부류라 폼에서 거른다(1.26.264). 기간이 DB에 있으면 이 칸은 안 쓰이므로
-    # 검사하지 않는다(폼이 그 칸을 비활성화하고 값도 안 보낸다).
-    raw_path = raw_file.strip()
-    if raw_path and (wanted := (period.strip() or latest_period())) \
-            and wanted not in store.periods_with_rentals() \
-            and not (PROJECT_ROOT / raw_path).is_file():
-        return invalid(f"원천 대여 이력 CSV가 없습니다: {raw_path}. "
-                       f"'{wanted}'은 DB에 없어 이 파일이 꼭 필요합니다.")
-
     # 기간·시간대는 값이 조금만 어긋나도 한참 뒤 단계에서 파일을 못 찾고 멈춘다.
     # 여기서 거르면 사용자가 무엇을 고르면 되는지 그 자리에서 알 수 있다.
+    # 원천 CSV 검사보다 **앞**이다 — 이 검사는 파일 시스템에 닿지 않는다(2026-12-02 점검).
     try:
         if (checked := normalize_period(period)):
             args.extend(["--period", checked])
     except ValueError as err:
         return invalid(str(err))
+
+    # 🔴 원천 CSV 경로는 **파일 시스템에 닿기 전에** 거른다 (2026-12-02 점검). `PROJECT_ROOT / "//호스트/공유/x.csv"`는
+    # pathlib이 UNC 절대 경로로 바꾸고, 윈도우에서 `is_file()`이 그 원격 경로를 열 때 서버 PC가 바깥 SMB 서버에
+    # 접속해 계정의 NTLM 해시를 넘긴다(`/files`의 1.26.408과 같은 길). 이 칸은 프로젝트 폴더 안의 상대 경로만 받는다.
+    # 서버 설정의 기본값(`PBR_RAW_FILE`)은 사용자 입력이 아니므로 그대로 둔다. 기간이 DB에 있어 안 쓰일 때도
+    # 값은 `--raw-file`로 내려가므로 이 거름은 늘 한다.
+    raw_path = raw_file.strip()
+    raw_target = None
+    if raw_path:
+        raw_target = (PROJECT_ROOT / raw_path if raw_path == DEFAULT_RAW_FILE
+                      else catalog.safe_project_path(raw_path))
+        if raw_target is None:
+            return invalid(f"원천 대여 이력 CSV는 프로젝트 폴더 안의 상대 경로로 적습니다: {raw_path} "
+                           "(예: data/raw_data/….csv, 절대 경로·네트워크 경로·'..'는 받지 않습니다)")
+
+    # 원천 CSV는 **그 기간이 DB에 없을 때만** 읽힌다(db.read_rental_source).
+    # 그때 파일이 없으면 step0가 수집을 다 마친 뒤에야 죽는다 — 실행 이름과
+    # 같은 부류라 폼에서 거른다(1.26.264). 기간이 DB에 있으면 이 칸은 안 쓰이므로
+    # 검사하지 않는다(폼이 그 칸을 비활성화하고 값도 안 보낸다).
+    if raw_target is not None and (wanted := (checked or latest_period())) \
+            and wanted not in store.periods_with_rentals() \
+            and not raw_target.is_file():
+        return invalid(f"원천 대여 이력 CSV가 없습니다: {raw_path}. "
+                       f"'{wanted}'은 DB에 없어 이 파일이 꼭 필요합니다.")
 
     # 회차는 고르지 않는다: 재고 시각으로 정한다(`_auto_round`, 2026-10-18). 폼이 `duration`을 보내도
     # 받지 않는다. 물려받을 재고는 파이프라인이 실제로 쓸 라벨로 고른다(이름이 비면 위에서 정했다).
@@ -1172,6 +1211,8 @@ def guide_page(request: Request):
         # 계절 보정 창은 설정값이라 안내에 숫자를 박지 않는다.
         "warmup_days": DEFAULT_WARMUP_DAYS,
         "upper_ratio": TARGET_QTY_UPPER_RATIO,
+        # 재고 수집 간격도 설정값이다(`collect_stock`이 같은 값으로 틱을 센다) — 안내에 10을 박지 않는다(2026-12-02 점검).
+        "stock_tick_minutes": STOCK_TICK_MINUTES,
     })
 
 
@@ -1492,9 +1533,16 @@ _control_lock = threading.Lock()
 
 
 def _remember_control_check(run_label: str, duration: str, fp: str, frame, fetched_at: float) -> None:
+    """대조 때 받은 재고 표를 (실행, 회차)마다 하나 기억한다. **넣을 때 TTL이 지난 항목을 지운다.**
+
+    예전에는 쌓기만 했다(2026-12-02 점검). 읽을 때(`_control_check`)만 TTL을 보고 지우지는 않아서,
+    서버를 오래 띄워 두면 (실행, 회차)마다 타슈 전체 표(대여소 수백 행의 DataFrame)가 메모리에 남았다."""
     if not run_label or not duration:
         return
     with _control_lock:
+        now = time.time()
+        for key in [k for k, v in _control_checks.items() if now - v["at"] > CONTROL_CHECK_TTL]:
+            del _control_checks[key]
         _control_checks[(run_label, duration)] = {"frame": frame, "at": fetched_at, "fp": fp}
 
 
@@ -1703,6 +1751,9 @@ def kpi_page(request: Request, run_label: Optional[str] = None):
     # 상관없이 전체에서** 고른다 — 예전에는 `store.kpi(run_label=…)`로 읽어 행이 그 실행
     # 뿐이라, 칩으로 한 실행을 고르면 증감이 통째로 사라졌다.
     all_rows = store.kpi()
+    # 실행 순서는 `store.kpi()`가 표를 세우며 이미 셌다 — 여기서 한 번만 꺼내 `comparable_previous`·`trends`에 넘긴다.
+    # 예전에는 이 화면 하나가 `kpi_run_order()`를 4번 다시 셌다(그때마다 `runs`를 읽었다, 2026-12-02 점검).
+    all_order = store.kpi_run_labels(all_rows)
     rows = all_rows
     if run_label and not all_rows.empty and "run_label" in all_rows:
         rows = all_rows[all_rows["run_label"] == run_label].reset_index(drop=True)
@@ -1714,14 +1765,15 @@ def kpi_page(request: Request, run_label: Optional[str] = None):
     previous = None
     baseline = None
     if not rows.empty:
-        # 라벨 사전순이 아니라 **기록 시각순**이다 — 위 헬퍼의 설명 참고.
-        labels = _kpi_labels_newest_first(rows)
+        # 라벨 사전순이 아니라 **기록 시각순**이다 — `store.kpi_run_order` 한 벌(`_kpi_labels_newest_first`와 같다).
+        present = set(rows["run_label"])
+        labels = [label for label in all_order if label in present]
         latest = rows[rows["run_label"] == labels[0]]
         # 🔴 '직전'은 **같은 조건**의 앞선 실행이다 (1.26.284). 예전에는 labels[1] — 기록
         #    시각만 보고 골라, 휴일 계획을 평일 계획과 견줘 *"시간 예산 준수 ▼18%"* 를 붉게
         #    띄웠다(실측). 종류·요일 구분·회차 구성이 같은 것만 짝짓고, 없으면 증감을
         #    비우고 까닭을 말한다 — `kpi_view.comparable_previous`.
-        baseline = kpi_view.comparable_previous(all_rows, runs_all, labels[0])
+        baseline = kpi_view.comparable_previous(all_rows, runs_all, labels[0], order=all_order)
         if baseline["label"]:
             previous = all_rows[all_rows["run_label"] == baseline["label"]]
 
@@ -1791,7 +1843,7 @@ def kpi_page(request: Request, run_label: Optional[str] = None):
     # ── 그래프 (docs/구현/DESIGN.md '그래프') ──
     # SVG 문자열을 만들어 넘긴다. 라이브러리를 넣지 않고, 색은 CSS 변수를 상속한다.
     trends = []
-    for series in kpi_view.trends(rows):
+    for series in kpi_view.trends(rows, order=labels if latest is not None else None):
         trends.append({
             "title": series["title"],
             "hint": series["hint"],
@@ -2197,6 +2249,21 @@ def _load_or_404(table: str, run_label: Optional[str], duration: Optional[str]):
     """산출물을 읽고, 없으면 404. (DB만 본다 — CSV 폴백은 1.26.165에 없어졌다)"""
     frame, source = store.load(table, run_label=run_label, duration=duration)
     if frame.empty:
+        # `?duration=`만 주면 **최신 실행 하나**에서 그 회차를 찾는다(`db.load_frame`). 최신 실행에 그 회차가
+        # 없을 뿐인데 "파이프라인을 먼저 실행하세요"라고 답해, 이미 실행된 저장소에서 틀린 안내였다
+        # (2026-12-02 점검). 동작은 그대로이고 문구만 사실대로 한다: 이 표가 최신 실행에는 있을 때만.
+        if run_label is None and duration:
+            latest, _ = store.load(table)
+            if not latest.empty:
+                latest_label = (str(latest["run_label"].iloc[0])
+                                if "run_label" in latest.columns else "최신 실행")
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"최신 실행({latest_label})에는 '{duration}' 회차의 '{table}' 산출물이 없습니다. "
+                           "다른 실행의 그 회차를 보려면 run_label을 함께 지정하세요"
+                           "(예: ?run_label=<실행 이름>&duration=" + duration + "). "
+                           "실행 목록은 /api/pipeline-runs에 있습니다.",
+                )
         raise HTTPException(
             status_code=404,
             detail=f"'{table}' 산출물이 없습니다. 파이프라인을 먼저 실행하세요."

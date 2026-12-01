@@ -4,7 +4,10 @@
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
+import os
+import re
 import sys
 import time
 from pathlib import Path, PureWindowsPath
@@ -61,12 +64,11 @@ CSV_CATEGORIES = [
 ]
 
 
-def _entry(path: Path) -> Dict:
-    stat = path.stat()
+def _entry(name: str, rel_folder: str, stat: os.stat_result) -> Dict:
     return {
-        "name": path.name,
+        "name": name,
         # /files/, /preview/ 라우트에서 쓰는 data/ 기준 상대 경로
-        "relpath": path.relative_to(DATA_ROOT).as_posix(),
+        "relpath": f"{rel_folder}/{name}",
         "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(stat.st_mtime)),
         "mtime_raw": stat.st_mtime,
         "size_kb": max(1, stat.st_size // 1024),
@@ -74,21 +76,37 @@ def _entry(path: Path) -> Dict:
 
 
 def _scan(categories) -> List[Dict]:
+    """분류마다 폴더의 파일을 훑는다.
+
+    `os.scandir`로 폴더를 **한 번** 읽는다(2026-12-02 점검). 예전에는 `Path.glob`로 이름을 얻고 파일마다
+    `is_file()`·`stat()`을 따로 불러 파일 수만큼 시스템 호출을 했다 — 윈도우에서 `DirEntry`는 목록을 읽을 때
+    이미 파일 종류·크기·수정 시각을 받아 두므로 추가 호출이 없다(산출물 400여 개에서 234ms → 83ms).
+    결과는 같다: 이름 맞추기는 `fnmatch`(윈도우는 대소문자를 가리지 않는다 — `glob`과 같다), 목록 순서는
+    폴더가 주는 순서이고 수정 시각 내림차순 정렬은 안정 정렬이라 같은 시각의 순서도 그대로다.
+    """
     result = []
     for title, subdir, pattern in categories:
         folder = PP_ROOT / subdir
         entries: List[Dict] = []
-        if folder.exists():
-            for path in folder.glob(pattern):
-                # 목록을 만드는 사이 파일이 지워질 수 있다(`forget_run.py`·
-                # 다시 그리는 지도). `stat()`이 FileNotFoundError를 내면 그
-                # 파일만 빼고 간다 — 화면 전체가 500이 될 이유가 아니다(1.26.263).
-                try:
-                    if path.is_file():
-                        entries.append(_entry(path))
-                except OSError:
-                    continue
-            entries.sort(key=lambda e: e["mtime_raw"], reverse=True)
+        rel_folder = None
+        try:
+            with os.scandir(folder) as listing:
+                for item in listing:
+                    # 목록을 만드는 사이 파일이 지워질 수 있다(`forget_run.py`·
+                    # 다시 그리는 지도). `stat()`이 FileNotFoundError를 내면 그
+                    # 파일만 빼고 간다 — 화면 전체가 500이 될 이유가 아니다(1.26.263).
+                    try:
+                        if not fnmatch.fnmatch(item.name, pattern) or not item.is_file():
+                            continue
+                        stat = item.stat()
+                    except OSError:
+                        continue
+                    if rel_folder is None:          # 파일이 있는 폴더만 계산한다(예전 `relative_to`와 같은 때에 실패한다)
+                        rel_folder = folder.relative_to(DATA_ROOT).as_posix()
+                    entries.append(_entry(item.name, rel_folder, stat))
+        except OSError:                              # 폴더가 없다(NotADirectory·권한 포함): 비어 있는 분류
+            pass
+        entries.sort(key=lambda e: e["mtime_raw"], reverse=True)
         result.append({"title": title, "entries": entries})
     return result
 
@@ -111,11 +129,28 @@ def _scan(categories) -> List[Dict]:
 #    옛 결과를 안 돌려준다는 것뿐이다.
 _FILE_STAMPS: Dict[tuple, Optional[str]] = {}
 
+# **수정된 지 `SETTLED_SECONDS`초가 넘은 파일은 머리를 다시 읽지 않는다** (2026-12-02 점검). 위 열쇠는 머리 64KB를
+# 읽어 해시해야 만들어져 `/maps`가 열릴 때마다 산출물 401장을 전부 열었다(0.23초). 위 실측(1.26.128)이 보인
+# 틈은 *"두 번 연속 쓰기가 크기도 mtime_ns 눈금도 같다"* 는 것이었다 — 연속 쓰기는 몇 ms 안에 일어난다. 2초 넘게 지난
+# 파일을 **나중에** 다시 쓰면 새 수정 시각은 지금이라 `(경로, mtime_ns, 크기)`가 다르다. 그래서 오래된 파일만
+# 이 세 값으로 기억하고, 갓 쓴 파일(쓰는 중이거나 연속 쓰기일 수 있다)은 지금처럼 머리까지 읽어 해시로 가른다.
+SETTLED_SECONDS = 2.0
+_SETTLED_STAMPS: Dict[tuple, Optional[str]] = {}
+
 
 def _stamp_of_file(path: Path) -> Optional[str]:
     """저장된 지도에서 지문을 읽는다. 머리부터 보고 없을 때만 전부 읽는다."""
     try:
         stat = path.stat()
+    except OSError:
+        return None
+
+    settled = time.time_ns() - stat.st_mtime_ns > SETTLED_SECONDS * 1_000_000_000
+    settled_key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if settled and settled_key in _SETTLED_STAMPS:
+        return _SETTLED_STAMPS[settled_key]
+
+    try:
         with path.open("rb") as fh:
             head_bytes = fh.read(_HEAD_BYTES)
     except OSError:
@@ -124,25 +159,30 @@ def _stamp_of_file(path: Path) -> Optional[str]:
     key = (str(path), stat.st_mtime_ns, stat.st_size,
            hashlib.sha256(head_bytes).digest())
     if key in _FILE_STAMPS:
-        return _FILE_STAMPS[key]
+        found = _FILE_STAMPS[key]
+    else:
+        head = head_bytes.decode("utf-8", "ignore")
+        found = mapviz.stamp_in(head)
+        if found is None and stat.st_size > _HEAD_BYTES:
+            # 앞쪽에 없으면 자리가 바뀐 것일 수 있다 — 놓치면 낡음을 영영
+            # 모르므로, 확인만은 끝까지 한다(그 결과를 여기 남긴다).
+            try:
+                found = mapviz.stamp_in(
+                    path.read_text(encoding="utf-8", errors="ignore"))
+            except OSError:
+                return None
 
-    head = head_bytes.decode("utf-8", "ignore")
-    found = mapviz.stamp_in(head)
-    if found is None and stat.st_size > _HEAD_BYTES:
-        # 앞쪽에 없으면 자리가 바뀐 것일 수 있다 — 놓치면 낡음을 영영
-        # 모르므로, 확인만은 끝까지 한다(그 결과를 여기 남긴다).
-        try:
-            found = mapviz.stamp_in(
-                path.read_text(encoding="utf-8", errors="ignore"))
-        except OSError:
-            return None
+        # 열쇠가 파일마다·판마다·머리 내용마다 다르므로 무한히 자라지는 않지만,
+        # 실행이 쌓이면 옛 판의 열쇠가 남는다. 넉넉한 상한에서 통째로 비운다 —
+        # 다시 읽으면 된다.
+        if len(_FILE_STAMPS) > 512:
+            _FILE_STAMPS.clear()
+        _FILE_STAMPS[key] = found
 
-    # 열쇠가 파일마다·판마다·머리 내용마다 다르므로 무한히 자라지는 않지만,
-    # 실행이 쌓이면 옛 판의 열쇠가 남는다. 넉넉한 상한에서 통째로 비운다 —
-    # 다시 읽으면 된다.
-    if len(_FILE_STAMPS) > 512:
-        _FILE_STAMPS.clear()
-    _FILE_STAMPS[key] = found
+    if settled:
+        if len(_SETTLED_STAMPS) > 2048:
+            _SETTLED_STAMPS.clear()
+        _SETTLED_STAMPS[settled_key] = found
     return found
 
 
@@ -285,6 +325,30 @@ def latest_outputs(limit_per_category: int = 2) -> List[Dict]:
     return summary
 
 
+def is_anchored(relpath: str) -> bool:
+    """드라이브·루트가 붙은 경로(`C:\\x`·`\\\\호스트\\공유`·`//호스트/공유`·`/x`)인가.
+
+    문자열만 본다. 파일 시스템에 닿지 않으므로 `resolve()`·`is_file()` **앞에서** 거르는 데 쓴다.
+    윈도우의 pathlib은 이런 경로를 기준 폴더에 이어 붙여도 절대 경로로 바꾸고, 그 원격 경로를
+    열 때 서버 PC가 바깥 SMB 서버에 접속한다(2026-12-02 점검, `safe_resolve`의 1.26.408과 같은 길)."""
+    anchored = PureWindowsPath(relpath)
+    return bool(anchored.drive or anchored.root or relpath.startswith(("/", "\\")))
+
+
+def safe_project_path(relpath: str) -> Optional[Path]:
+    """프로젝트 폴더 기준 상대 경로를 `PROJECT_ROOT` 아래 경로로 돌려준다. 받을 수 없으면 None.
+
+    실행 폼의 원천 CSV 칸이 쓴다. 절대 경로·UNC·드라이브 문자·맨 앞 `/` `\\`·`..` 성분·빈 값·NUL을
+    **파일 시스템에 닿기 전에** 거절한다(돌려주는 경로의 존재 여부는 부르는 쪽이 본다).
+    `safe_resolve`(data/ 기준)와 같은 규칙이다(2026-12-02 점검)."""
+    text = (relpath or "").strip()
+    if not text or "\x00" in text or is_anchored(text):
+        return None
+    if ".." in re.split(r"[\\/]", text):
+        return None
+    return PROJECT_ROOT / text
+
+
 def safe_resolve(relpath: str) -> Optional[Path]:
     """data/ 기준 상대 경로를 검증해 절대 경로로 돌려준다.
 
@@ -296,8 +360,7 @@ def safe_resolve(relpath: str) -> Optional[Path]:
     404를 내기 전에 서버 PC가 바깥 SMB 서버에 접속해 계정의 NTLM 해시를 넘긴다 —
     `GET /files///공격자/s/a.csv` 한 줄로 된다. 목록이 만드는 경로는 늘 상대 경로다.
     """
-    anchored = PureWindowsPath(relpath)
-    if anchored.drive or anchored.root or relpath.startswith(("/", "\\")):
+    if is_anchored(relpath):
         return None
     try:
         target = (DATA_ROOT / relpath).resolve()

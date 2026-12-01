@@ -197,6 +197,71 @@ def test_기간이_DB에_있으면_원천_CSV를_검사하지_않는다(client, 
     assert captured, "실행이 떠야 한다"
 
 
+@pytest.mark.parametrize("raw", [
+    "//attacker.invalid/share/x.csv",            # 슬래시 UNC
+    "\\\\attacker.invalid\\share\\x.csv",        # 역슬래시 UNC
+    "C:\\Windows\\win.ini",                      # 드라이브 문자
+    "/etc/passwd",                               # 맨 앞 슬래시
+    "\\x.csv",                                   # 맨 앞 역슬래시
+    "data/../../밖.csv",                         # 위 폴더 성분
+    "data\\raw_data\\..\\..\\밖.csv",            # 역슬래시 위 폴더 성분
+])
+def test_원천_CSV는_파일_시스템에_닿기_전에_절대_경로를_거른다(client, monkeypatch, raw):
+    """원천 CSV 칸의 `//호스트/공유/x.csv`는 `PROJECT_ROOT / …`가 UNC 절대 경로가 되고, 윈도우에서 `is_file()`이
+    그 원격 경로를 열어 서버 PC가 바깥 SMB 서버에 접속한다(NTLM 해시 유출, 2026-12-02 점검). 이 경로들은
+    `is_file()` 앞에서 400이어야 한다 — 위험한 경로로 `Path.is_file`이 **불리지도 않아야** 한다."""
+    import pathlib
+
+    from webapp import store
+
+    _reject_start(monkeypatch)
+    monkeypatch.setattr(store, "periods_with_rentals", lambda: frozenset())
+    touched: list[str] = []
+    real_is_file = pathlib.Path.is_file
+
+    def spy(self, *a, **k):
+        touched.append(str(self))
+        return False                     # 네트워크에 닿지 않는다
+
+    monkeypatch.setattr(pathlib.Path, "is_file", spy)
+    res = client.post("/runs", data={"now": "2026-09-21 14", "period": "25년 11월",
+                                     "raw_file": raw}, follow_redirects=False)
+    monkeypatch.setattr(pathlib.Path, "is_file", real_is_file)
+    assert res.status_code == 400, res.text[:200]
+    assert "프로젝트 폴더 안의 상대 경로" in res.text
+    assert not [p for p in touched if "attacker" in p or p.startswith(("\\\\", "//"))
+                or "passwd" in p or "win.ini" in p or ".." in p], touched
+
+
+def test_원천_CSV_검사보다_기간_검증이_먼저다(client, monkeypatch):
+    """기간이 틀린 요청은 원천 CSV 경로가 무엇이든 파일을 열기 전에 기간 문제로 돌려보낸다(2026-12-02 점검).
+    UNC 경로 + 틀린 기간이어도 `is_file()`은 불리지 않는다."""
+    import pathlib
+
+    _reject_start(monkeypatch)
+    calls: list[str] = []
+    monkeypatch.setattr(pathlib.Path, "is_file", lambda self, *a, **k: calls.append(str(self)) or False)
+    res = client.post("/runs", data={"now": "2026-09-21 14", "period": "이상한기간",
+                                     "raw_file": "//attacker.invalid/share/x.csv"},
+                      follow_redirects=False)
+    assert res.status_code == 400
+    assert "25년 11월" in res.text and "표기" in res.text
+    assert not any("attacker" in c for c in calls), calls
+
+
+def test_원천_CSV는_프로젝트_폴더_안_상대_경로를_그대로_받는다(client, monkeypatch):
+    """거름이 정상 경로를 막지 않는다: 폼 기본값(`data/raw_data/…`)과 하위 폴더 상대 경로는 통과한다."""
+    from webapp import store
+
+    captured = _capture_start(monkeypatch)
+    monkeypatch.setattr(store, "periods_with_rentals", lambda: frozenset({"25년 11월"}))
+    for raw in (project_config.DEFAULT_RAW_FILE, "data/raw_data/하위 폴더/a.csv", "data\\raw_data\\b.csv"):
+        res = client.post("/runs", data={"now": "2026-09-21 14", "period": "25년 11월", "raw_file": raw},
+                          follow_redirects=False)
+        assert res.status_code == 303, (raw, res.text[:200])
+    assert len(captured) == 3
+
+
 def test_처리_안_된_예외도_사람에게는_화면으로_답한다(monkeypatch):
     """404·422는 화면이었는데 예상 못 한 예외는 영어 한 줄 'Internal Server Error'였다 (1.26.264)."""
     from fastapi.testclient import TestClient
@@ -218,6 +283,51 @@ def test_처리_안_된_예외도_사람에게는_화면으로_답한다(monkeyp
         api = c.get("/api/kpi", headers={"accept": "*/*"})
         assert api.status_code == 500
         assert api.json()["detail"].startswith("서버 오류")
+
+
+def test_화면_HTML은_gzip을_요청하면_압축해서_보낸다(client):
+    """화면 HTML이 170~610KB인데 압축이 없었다(2026-12-02 점검, gzip이면 4~7배 줄어든다).
+    `Accept-Encoding: gzip`이면 `Content-Encoding: gzip`, 안 요청하면 그대로, 1KB 미만은 압축하지 않는다.
+    진행 상황 화면은 폴링(JSON)이라 버퍼링 문제가 없다(스트리밍 응답이 없다)."""
+    big = client.get("/guide", headers={"accept": "text/html", "accept-encoding": "gzip"})
+    assert big.status_code == 200
+    assert big.headers.get("content-encoding") == "gzip"
+    assert "Accept-Encoding" in big.headers.get("vary", "")
+    assert "사용 안내" in big.text, "압축을 풀면 같은 화면이어야 한다"
+
+    plain = client.get("/guide", headers={"accept": "text/html", "accept-encoding": "identity"})
+    assert "content-encoding" not in plain.headers
+    assert plain.text == big.text, "압축 여부와 상관없이 본문은 같아야 한다"
+
+    small = client.get("/favicon.ico", headers={"accept-encoding": "gzip"})
+    assert "content-encoding" not in small.headers, "1KB 미만은 압축하지 않는다"
+
+
+def test_열람_전용_500_화면은_예외_이름만_보인다(monkeypatch):
+    """500 화면이 예외 문구 300자를 그대로 내서, 인터넷에 열린 열람 서버가 파일 경로·SQL 같은 내부 값을
+    방문자에게 보였다(2026-12-02 점검). `PBR_READONLY=1`이면 이름만, 평소(로컬)는 문구까지 그대로다."""
+    from fastapi.testclient import TestClient
+
+    from webapp import store
+    from webapp.app import app
+
+    def boom(*a, **k):
+        raise RuntimeError("C:\\비밀\\폴더\\data.db: no such table: secret_table")
+
+    monkeypatch.setattr(store, "kpi", boom)
+    html = {"accept": "text/html,*/*"}
+    with TestClient(app, raise_server_exceptions=False) as c:
+        monkeypatch.setenv("PBR_READONLY", "1")
+        page = c.get("/kpi", headers=html)
+        assert page.status_code == 500
+        assert "RuntimeError" in page.text, "예외 이름은 보여야 운영자가 서버 로그를 찾는다"
+        assert "secret_table" not in page.text and "비밀" not in page.text
+        assert "서버 로그에 자세한 내용이 있습니다" in page.text
+
+        monkeypatch.delenv("PBR_READONLY", raising=False)
+        local = c.get("/kpi", headers=html)
+        assert local.status_code == 500
+        assert "RuntimeError: C:" in local.text and "secret_table" in local.text   # 평소는 그대로
 
 
 def test_순회_도구가_임시_DB에서도_돈다():
@@ -3113,6 +3223,52 @@ def test_등록을_못_읽으면_매일로_본다(monkeypatch):
     assert collect_view._window()[3] is False
 
 
+def test_등록된_작업_되읽기는_짧게_기억한다(monkeypatch):
+    """`registered_args()`는 `schtasks`를 하위 프로세스로 띄워 요청마다 약 83ms였다(2026-12-02 점검).
+    `/collect`를 여는 동안 60초 안의 되읽기는 한 번만 부르고, 시간이 지나거나 대역이 바뀌면 다시 읽는다.
+    실패(예외)는 기억하지 않는다."""
+    from webapp import collect_view
+
+    calls = []
+
+    class 도구:
+        DEFAULT_WINDOW = "09:00-17:00"; DEFAULT_INTERVAL = 10; TASK_NAME = "PBR재고수집"
+        @staticmethod
+        def registered_args():
+            calls.append(1)
+            return {"window": "07:00-23:00", "interval": 10, "include_holidays": False}
+
+    clock = [1000.0]
+    monkeypatch.setattr(collect_view, "_tool", lambda: 도구)
+    monkeypatch.setattr(collect_view.time, "monotonic", lambda: clock[0])
+    collect_view.reset_cache()
+
+    first = collect_view._window()
+    assert collect_view._window() == first and collect_view._window() == first
+    assert len(calls) == 1, "60초 안의 되읽기가 매번 schtasks를 불렀다"
+    assert first[0] == "07:00-23:00" and first[3] is False
+
+    clock[0] += collect_view.REGISTERED_ARGS_TTL + 1
+    collect_view._window()
+    assert len(calls) == 2, "기억이 지났는데 다시 읽지 않았다"
+
+    # 대역을 바꿔 끼우면(다른 함수) 옛 답을 돌려주지 않는다.
+    도구.registered_args = staticmethod(lambda: None)
+    assert collect_view._window()[2].startswith("기본값")
+
+    # 예외는 기억하지 않는다 — 다음 요청이 다시 시도한다.
+    def boom():
+        calls.append("boom")
+        raise OSError("schtasks 없음")
+
+    도구.registered_args = staticmethod(boom)
+    collect_view.reset_cache()
+    assert collect_view._window()[2].startswith("기본값")
+    assert collect_view._window()[2].startswith("기본값")
+    assert calls.count("boom") == 2
+    collect_view.reset_cache()
+
+
 def test_멈췄는지_판정할_수_없으면_모른다고_한다():
     """짐작해서 '정상'이라 답하면 멈춤을 알리려던 장치가 거짓말을 한다."""
     from webapp import collect_view
@@ -3538,7 +3694,7 @@ def test_cp949_CSV_미리보기가_500으로_죽지_않는다(client, tmp_path, 
 def test_목록을_만드는_사이_파일이_지워져도_화면은_뜬다(tmp_path, monkeypatch):
     """`forget_run.py`·지도 다시 그리기가 파일을 지우는 순간 `/data`·`/run`이
     `FileNotFoundError`로 통째로 500이 될 수 있었다 (1.26.263). 그 파일만 뺀다."""
-    from pathlib import Path
+    import os
     from webapp import catalog
 
     folder = tmp_path / "pp_data" / "순수요"
@@ -3548,14 +3704,34 @@ def test_목록을_만드는_사이_파일이_지워져도_화면은_뜬다(tmp_
     monkeypatch.setattr(catalog, "DATA_ROOT", tmp_path)
     monkeypatch.setattr(catalog, "PP_ROOT", tmp_path / "pp_data")
 
-    real_stat = Path.stat
+    # 목록은 `os.scandir`의 `DirEntry`로 읽는다(2026-12-02 — 예전에는 `Path.stat`을 따로 불렀다). 읽는 사이
+    # 지워진 파일은 `stat()`이 `FileNotFoundError`를 낸다: 그 항목의 `stat()`만 실패하게 감싼다.
+    real_scandir = os.scandir
 
-    def flaky_stat(self, *a, **k):
-        if self.name == "b.csv":
-            raise FileNotFoundError(self)
-        return real_stat(self, *a, **k)
+    class _Gone:
+        def __init__(self, entry):
+            self._entry = entry
+            self.name = entry.name
 
-    monkeypatch.setattr(Path, "stat", flaky_stat)
+        def is_file(self):
+            return self._entry.is_file()
+
+        def stat(self):
+            if self.name == "b.csv":
+                raise FileNotFoundError(self.name)
+            return self._entry.stat()
+
+    class _Listing:
+        def __init__(self, path):
+            self._real = real_scandir(path)
+
+        def __enter__(self):
+            return (_Gone(e) for e in self._real.__enter__())
+
+        def __exit__(self, *exc):
+            return self._real.__exit__(*exc)
+
+    monkeypatch.setattr(catalog.os, "scandir", lambda path: _Listing(path))
     groups = {g["title"]: g["entries"] for g in catalog.list_csvs()}
     names = [e["name"] for e in groups["순수요 (step0)"]]
     assert names == ["a.csv"], f"지워진 파일 때문에 목록이 깨졌다: {names}"
@@ -3916,23 +4092,229 @@ def test_결품_보정_배율이_빈_행은_화면에_넘기지_않는다(monkey
     assert store.stockout_calibration() == [], "다 비었으면 '실제 결품은 이보다 큽니다' 쪽으로 가야 한다"
 
 
-def test_kpi_view는_db를_직접_부르지_않고_캐시는_DB_지문을_따른다(monkeypatch):
+def test_kpi_view는_db를_직접_부르지_않고_캐시는_순수요_지문을_따른다(monkeypatch):
     """1.19.3부터 알려진 예외였던 직접 import를 store로 옮겼고(1.26.273), 히트맵
-    캐시 열쇠에 DB 파일 지문을 넣어 **CLI 실행 뒤에도** 옛 그림이 남지 않게 했다."""
+    캐시 열쇠에 **그 기간 순수요의 지문**을 넣어 CLI 실행 뒤에도 옛 그림이 남지 않게 했다.
+    (1.26.273은 DB 파일의 수정 시각을 열쇠로 썼는데 수집기가 10분마다 깨뜨려서 지문으로 바꿨다, 2026-12-02.)"""
     from webapp import kpi_view, store
     src = Path(kpi_view.__file__).read_text(encoding="utf-8")
     assert "import db" not in src.replace("from webapp import store", "")
 
     sentinel = {"rows": ["보초"], "cols": [], "matrix": [], "scale": 0.0, "period": "25년 11월"}
     kpi_view._heatmap_cache.clear()
-    kpi_view._heatmap_cache[("25년 11월", 1.0)] = sentinel
-    monkeypatch.setattr(store, "db_stamp", lambda: 1.0)
+    kpi_view._heatmap_cache[("25년 11월", (1,))] = sentinel
+    monkeypatch.setattr(store, "net_demand_stamp", lambda period: (1,))
     assert kpi_view.demand_heatmap("25년 11월") is sentinel
-    monkeypatch.setattr(store, "db_stamp", lambda: 2.0)             # CLI가 DB를 다시 썼다
+    monkeypatch.setattr(store, "net_demand_stamp", lambda period: (2,))    # CLI가 순수요를 다시 썼다
     monkeypatch.setattr(store, "net_demand", lambda period: pd.DataFrame())
     fresh = kpi_view.demand_heatmap("25년 11월")
     assert fresh is not sentinel and fresh["rows"] == []
     kpi_view._heatmap_cache.clear()
+
+
+def _net_frame(scale: int = 1, days: int = 14) -> pd.DataFrame:
+    """순수요 표 하나(2026-03 앞 `days`일, 대여소 3곳). 값은 `scale`에 비례한다."""
+    from db import NET_COLUMNS
+
+    rows = []
+    for day in range(days):
+        for st in range(3):
+            row = {"날짜": f"2026-03-{day + 1:02d}", "station_id": f"ST{st:04d}"}
+            row.update({col: scale * ((day + st + i) % 7 - 3) for i, col in enumerate(NET_COLUMNS)})
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def test_히트맵_캐시는_수집기가_DB를_써도_깨지지_않고_순수요가_바뀌면_깨진다(tmp_path, monkeypatch):
+    """열쇠가 DB 파일의 수정 시각이라 재고 수집기가 쓸 때마다(10분) 깨져, 순수요가 그대로여도 히트맵(약 780ms)을
+    다시 만들었다(2026-12-02 점검). 열쇠를 **그 기간 순수요의 지문**으로 바꿨다.
+
+    - DB 파일이 다시 쓰였어도(수집기) 순수요가 같으면 **다시 만들지 않는다**.
+    - 순수요를 같은 모양(행 수·rowid)으로 값만 바꿔 다시 쓰면(`rebuild_net_demand.py`) **다시 만든다**.
+      행 수·MAX(rowid)만 지문으로 삼으면 이 경우를 놓친다: `save_frame`은 기간의 행을 지우고 다시 넣는데 그 기간이 표의
+      맨 끝이면 같은 rowid로 돌아온다.
+    - 결과는 지문 열쇠를 쓰기 전과 같다(캐시를 비우고 새로 만든 것과 같다)."""
+    import os
+
+    import db
+    from webapp import kpi_view, store
+
+    monkeypatch.setenv("PBR_DB_PATH", str(tmp_path / "heat.db"))
+    period = "26년 03월"
+    with db.session() as conn:
+        db.save_frame(conn, "net_demand", _net_frame(1), period=period)
+
+    builds = []
+    real_net_demand = store.net_demand
+    monkeypatch.setattr(store, "net_demand", lambda p: builds.append(p) or real_net_demand(p))
+    kpi_view.reset_cache()
+
+    first = kpi_view.demand_heatmap(period)
+    assert first["rows"] and builds == [period]
+    assert kpi_view.demand_heatmap(period) is first and builds == [period]
+
+    # 수집기가 같은 DB 파일에 썼다 — 다른 표만 바뀌었고 파일 수정 시각은 달라졌다.
+    with db.session() as conn:
+        conn.execute("INSERT INTO stock_history (observed_at, station_id, stock) VALUES ('2026-12-02 07:00', 'ST0001', 3)")
+        conn.commit()
+    path = db.active_db_path()
+    later = path.stat().st_mtime + 600
+    os.utime(path, (later, later))
+    assert kpi_view.demand_heatmap(period) is first, "순수요가 그대로인데 히트맵을 다시 만들었다"
+    assert builds == [period]
+
+    # 같은 모양으로 값만 바꿔 다시 쓴다(행 수·rowid 범위가 같다).
+    with db.session() as conn:
+        before = conn.execute("SELECT COUNT(*), MAX(rowid) FROM net_demand WHERE period=?", (period,)).fetchone()
+        db.save_frame(conn, "net_demand", _net_frame(2), period=period)
+        after = conn.execute("SELECT COUNT(*), MAX(rowid) FROM net_demand WHERE period=?", (period,)).fetchone()
+    assert before == after, "이 시험은 같은 모양 재작성을 가정한다(행 수·rowid가 같아야 한다)"
+    later += 600
+    os.utime(path, (later, later))
+    rebuilt = kpi_view.demand_heatmap(period)
+    assert rebuilt is not first and len(builds) == 2, "순수요가 바뀌었는데 옛 그림이 남았다"
+    assert rebuilt["scale"] == pytest.approx(first["scale"] * 2)
+
+    # 결과 동일: 캐시를 모두 비우고 새로 만든 것과 같다.
+    kpi_view.reset_cache()
+    assert kpi_view.demand_heatmap(period) == rebuilt
+    # 기간이 없으면 빈 그림이고 예외가 없다.
+    assert kpi_view.demand_heatmap("99년 01월")["rows"] == []
+    kpi_view.reset_cache()
+
+
+def _scan_glob_original(categories) -> list:
+    """옛 `catalog._scan` 사본(2026-12-02 전) — `Path.glob` + 파일마다 `is_file()`·`stat()`. 새 구현의 기준이다."""
+    import time as _time
+
+    from webapp import catalog
+
+    result = []
+    for title, subdir, pattern in categories:
+        folder = catalog.PP_ROOT / subdir
+        entries = []
+        if folder.exists():
+            for path in folder.glob(pattern):
+                try:
+                    if path.is_file():
+                        stat = path.stat()
+                        entries.append({
+                            "name": path.name,
+                            "relpath": path.relative_to(catalog.DATA_ROOT).as_posix(),
+                            "mtime": _time.strftime("%Y-%m-%d %H:%M", _time.localtime(stat.st_mtime)),
+                            "mtime_raw": stat.st_mtime,
+                            "size_kb": max(1, stat.st_size // 1024),
+                        })
+                except OSError:
+                    continue
+            entries.sort(key=lambda e: e["mtime_raw"], reverse=True)
+        result.append({"title": title, "entries": entries})
+    return result
+
+
+def test_산출물_스캔은_옛_glob_구현과_같은_목록을_낸다(tmp_path, monkeypatch):
+    """`_scan`이 `Path.glob`로 이름을 얻고 파일마다 `is_file()`·`stat()`을 따로 불러 산출물 400여 개에서 234ms였다.
+    `os.scandir` 한 번으로 바꿨다(83ms, 2026-12-02 점검). **같은 목록·같은 순서**여야 한다: 대소문자 다른 확장자,
+    패턴에 안 맞는 이름, 폴더인 `*.csv`, 점으로 시작하는 파일, 수정 시각이 같은 파일(안정 정렬), 없는 폴더."""
+    import os
+
+    from webapp import catalog
+
+    data = tmp_path / "data"
+    pp = data / "pp_data"
+    monkeypatch.setattr(catalog, "DATA_ROOT", data)
+    monkeypatch.setattr(catalog, "PP_ROOT", pp)
+
+    for _title, subdir, _pattern in catalog.MAP_CATEGORIES[:2] + catalog.CSV_CATEGORIES[:4]:
+        folder = pp / subdir
+        folder.mkdir(parents=True, exist_ok=True)
+        for i, name in enumerate(["a (1).html", "b (2).html", "c.HTML", "d (3).csv", "E (4).CSV", ".숨김.csv",
+                                  "ILP_plan_05_10 (x).csv", "VRP_plan_05_10 (x).csv", "verification_05_10 (x).csv",
+                                  "route_summary_05_10 (x).csv", "메모.txt", "ILP_plan.json"]):
+            f = folder / name
+            f.write_text("x" * (i * 700), encoding="utf-8")
+            stamp = 1_700_000_000 + (i // 3) * 3600                 # 셋씩 같은 수정 시각 → 안정 정렬 확인
+            os.utime(f, (stamp, stamp))
+        (folder / "폴더.csv").mkdir(exist_ok=True)                  # 이름은 맞지만 파일이 아니다
+    # 나머지 분류의 폴더는 일부러 만들지 않는다 — 없는 폴더는 빈 목록이다.
+
+    categories = catalog.MAP_CATEGORIES + catalog.CSV_CATEGORIES
+    got, want = catalog._scan(categories), _scan_glob_original(categories)
+    assert got == want
+    assert sum(len(g["entries"]) for g in got) > 10, "비교할 파일이 너무 적다 — 시험이 공허하다"
+    assert any(not g["entries"] for g in got), "없는 폴더 분류가 빠졌다"
+    assert catalog.list_csvs() == _scan_glob_original(catalog.CSV_CATEGORIES)
+
+
+def test_오래된_지도의_지문은_다시_읽지_않고_갓_쓴_파일은_늘_읽는다(tmp_path, monkeypatch):
+    """`_stamp_of_file`이 열 때마다 지도 머리 64KB를 읽어 해시했다(401장 0.23초). 수정된 지 2초 넘은 파일은
+    `(경로, mtime_ns, 크기)`로 기억한다(2026-12-02 점검). 갓 쓴 파일은 1.26.128의 mtime 눈금 틈(연속 쓰기가
+    크기·mtime_ns까지 같은 80%) 때문에 지금처럼 머리를 읽어 가른다. 결과는 늘 같다."""
+    import os
+    import time
+
+    from webapp import catalog
+
+    opened = []
+    real_open = Path.open
+
+    def counting_open(self, mode="r", *a, **k):
+        if self.suffix == ".html" and mode == "rb":      # `_stamp_of_file`이 머리를 읽는 열기(쓰기 열기는 세지 않는다)
+            opened.append(self.name)
+        return real_open(self, mode, *a, **k)
+
+    monkeypatch.setattr(Path, "open", counting_open)
+    catalog._SETTLED_STAMPS.clear()
+    catalog._FILE_STAMPS.clear()
+
+    old, fresh = tmp_path / "old.html", tmp_path / "fresh.html"
+    for f, stamp in ((old, "aaaaaaaaaaaa"), (fresh, "bbbbbbbbbbbb")):
+        f.write_text(f'<div data-mapviz="{stamp}"></div>', encoding="utf-8")
+    past = time.time() - 3600
+    os.utime(old, (past, past))                           # 한 시간 전에 쓴 파일
+
+    # 값은 둘 다 맞고, 오래된 쪽은 한 번만 읽는다.
+    for _ in range(3):
+        assert catalog._stamp_of_file(old) == "aaaaaaaaaaaa"
+    assert opened.count("old.html") == 1, f"오래된 파일의 머리를 {opened.count('old.html')}번 읽었다"
+    for _ in range(3):
+        assert catalog._stamp_of_file(fresh) == "bbbbbbbbbbbb"
+    assert opened.count("fresh.html") == 3, "갓 쓴 파일은 늘 머리를 읽어 해시로 가려야 한다(1.26.128)"
+
+    # 나중에 다시 쓰면(수정 시각이 달라진다) 옛 지문을 내지 않는다 — 크기가 같아도.
+    old.write_text('<div data-mapviz="cccccccccccc"></div>', encoding="utf-8")
+    past2 = time.time() - 1800
+    os.utime(old, (past2, past2))
+    assert catalog._stamp_of_file(old) == "cccccccccccc", "다시 쓴 오래된 파일이 옛 지문을 냈다"
+    # 파일이 사라지면 None (예외 없이)
+    old.unlink()
+    assert catalog._stamp_of_file(old) is None
+    catalog._SETTLED_STAMPS.clear()
+
+
+def test_지도_지문은_오래된_파일_기억을_꺼도_같다(tmp_path, monkeypatch):
+    """오래된 파일 기억이 결과를 바꾸지 않는다: 기억을 끈 것(문턱을 무한대로)과 켠 것의 지문이 같다."""
+    import os
+    import time
+
+    from webapp import catalog
+
+    files = []
+    for i in range(6):
+        f = tmp_path / f"m{i}.html"
+        f.write_text(f'<div data-mapviz="{i:012d}"></div>' if i % 2 else "<div>도장 없음</div>", encoding="utf-8")
+        past = time.time() - (10 + i * 100)
+        os.utime(f, (past, past))
+        files.append(f)
+    catalog._SETTLED_STAMPS.clear()
+    catalog._FILE_STAMPS.clear()
+    cached = [catalog._stamp_of_file(f) for f in files]
+    assert [catalog._stamp_of_file(f) for f in files] == cached
+    monkeypatch.setattr(catalog, "SETTLED_SECONDS", 1e12)         # 기억을 끈다
+    catalog._SETTLED_STAMPS.clear()
+    catalog._FILE_STAMPS.clear()
+    assert [catalog._stamp_of_file(f) for f in files] == cached
+    assert cached == [None, "000000000001", None, "000000000003", None, "000000000005"]
 
 
 def test_예산_준수는_그_회차가_계획될_때의_예산으로_센다(client, monkeypatch):
