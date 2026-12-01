@@ -51,7 +51,7 @@ def main() -> None:
 
     year_month = st['대여일시'].dt.to_period('M').iloc[0]
 
-    day_qty = st['대여일시'].dt.date.nunique()
+    day_qty = st['대여일시'].dt.normalize().nunique()   # `.dt.date`는 행마다 date 객체를 만들어 느리다. 날짜 수는 같다(2026-12-02 점검)
     print(f"{year_month}에는 {day_qty}개의 {config.day_label}이 존재합니다.")
 
     st = st.loc[:, ['대여일시', '대여_대여소ID', '대여_대여소명', '대여_X좌표', '대여_Y좌표',

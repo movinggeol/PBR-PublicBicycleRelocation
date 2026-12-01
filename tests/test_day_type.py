@@ -495,3 +495,77 @@ def test_stockout_evaluation_uses_the_same_day_type(monkeypatch, day_type):
     assert 남은날짜.nunique() == 1, "평일과 휴일이 섞였다 — 계획과 평가의 기준이 어긋난다"
     assert bool(남은날짜.iloc[0]) == (day_type == "holiday")
     assert len(loaded) == 기대건수
+
+
+# ---- 공휴일 대조는 `.dt.date`가 아니라 자정으로 맞춘 시각끼리 한다 (2026-12-02 점검) ----
+
+def _옛_holiday_mask(dates):
+    """고치기 전 구현의 사본. 새 구현이 이것과 **같은 마스크**를 내야 한다(속도만 달라진다)."""
+    import project_config
+
+    stamps = pd.to_datetime(dates)
+    years = {int(y) for y in stamps.dt.year.dropna().unique()}
+    public = set(project_config.korean_holidays(*years)) if years else set()
+    return (stamps.dt.dayofweek >= 5) | stamps.dt.date.isin(public)
+
+
+def _무작위_시각(n=20000, seed=20261202):
+    """2023 ~ 2026 전 구간의 무작위 시각(초 단위). 날짜 경계 근처가 섞이도록 시각까지 뽑는다."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    start, end = pd.Timestamp("2023-01-01"), pd.Timestamp("2026-12-31 23:59:59")
+    seconds = rng.integers(0, int((end - start).total_seconds()), n)
+    return pd.Series(start + pd.to_timedelta(seconds, unit="s"))
+
+
+@pytest.mark.parametrize("unit", ["ns", "us", "ms", "s"])
+def test_holiday_mask는_옛_구현과_여러_해_무작위_시각에서_같다(unit):
+    stamps = _무작위_시각().astype(f"datetime64[{unit}]")
+    new, old = holiday_mask(stamps), _옛_holiday_mask(stamps)
+    assert new.equals(old)
+    assert new.sum() > 0 and (~new).sum() > 0, "휴일과 평일이 둘 다 있어야 비교가 뜻이 있다"
+
+
+def test_holiday_mask는_대체공휴일과_자정_경계도_옛_구현과_같다():
+    """대체공휴일(2024-02-12 · 2024-05-06 · 2025-03-03 · 2025-10-08)과 그 전날 밤 · 다음 날 새벽."""
+    base = ["2024-02-12", "2024-05-06", "2025-03-03", "2025-10-08", "2025-10-06", "2026-03-02"]
+    stamps = []
+    for day in base:
+        day = pd.Timestamp(day)
+        stamps += [day, day + pd.Timedelta(hours=23, minutes=59, seconds=59),
+                   day - pd.Timedelta(seconds=1), day + pd.Timedelta(days=1)]
+    series = pd.Series(pd.to_datetime(stamps))
+    new = holiday_mask(series)
+    assert new.equals(_옛_holiday_mask(series))
+    assert bool(new.iloc[0]) and bool(new.iloc[1]), "대체공휴일이 평일로 판정된다"
+    assert not bool(new.iloc[3]), "대체공휴일 다음 날(화)은 평일이다"
+
+
+def test_holiday_mask는_결측_색인_빈_입력_문자열_시간대에서도_옛_구현과_같다():
+    import numpy as np
+
+    # 결측이 섞이고 색인이 0부터가 아니다. 호출부가 `날짜[holiday_mask(날짜)]`로 색인에 맞춰 쓴다
+    stamps = pd.Series(pd.to_datetime(["2025-03-03 10:00", None, "2025-03-04 09:00", None, "2025-05-05 00:00"]),
+                       index=[10, 20, 30, 40, 50])
+    new = holiday_mask(stamps)
+    assert new.equals(_옛_holiday_mask(stamps)) and list(new.index) == [10, 20, 30, 40, 50]
+    assert new.tolist() == [True, False, False, False, True]
+
+    for edge in (pd.Series(pd.to_datetime([])), pd.Series(pd.to_datetime([None, None]))):
+        assert holiday_mask(edge).equals(_옛_holiday_mask(edge))
+
+    texts = pd.Series(["2025-10-03", "2025-10-04", "2025-10-07", "2025-10-08"])
+    assert holiday_mask(texts).equals(_옛_holiday_mask(texts))
+
+    aware = _무작위_시각(2000).dt.tz_localize("Asia/Seoul")
+    assert holiday_mask(aware).equals(_옛_holiday_mask(aware)), "시간대가 붙은 입력은 지역 날짜로 읽는다"
+
+    assert np.asarray(holiday_mask(stamps), dtype=bool).dtype == bool
+
+
+def test_일수_세기는_dt_date와_normalize가_같다():
+    """step0 `api_to_info`의 `day_qty`. 결측은 세지 않고, 같은 날의 여러 시각은 하루다."""
+    stamps = _무작위_시각(5000).astype("datetime64[us]")
+    stamps.iloc[::97] = pd.NaT
+    assert stamps.dt.normalize().nunique() == stamps.dt.date.nunique()
