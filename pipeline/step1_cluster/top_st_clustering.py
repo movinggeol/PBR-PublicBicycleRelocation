@@ -12,11 +12,11 @@ import numpy as np
 try:
     from adjust_module import (
         compute_medoids, compute_objective, select_cluster_candidates,
-        make_cluster_pairs, get_movable_nodes, check_size_constraint, try_move_node)
+        make_cluster_pairs, movable_positions, check_size_constraint, try_move_position)
 except ModuleNotFoundError:                      # 패키지 경로로 불렸다
     from pipeline.step1_cluster.adjust_module import (
         compute_medoids, compute_objective, select_cluster_candidates,
-        make_cluster_pairs, get_movable_nodes, check_size_constraint, try_move_node)
+        make_cluster_pairs, movable_positions, check_size_constraint, try_move_position)
 
 import db
 import project_config
@@ -429,15 +429,27 @@ def adjust_clustering(pick_drop):
     gamma = CLUSTER_GAMMA   # 군집 내 노드별 거리 (distance_term)
     print(f"목적함수 가중치: alpha={alpha}, beta={beta}, gamma={gamma}")
 
+    # ⚡ 조정 내내 변하지 않는 것(좌표 · 수량 · 이름)은 배열로 **한 번만** 꺼내고, 군집 라벨만 배열 한 칸씩
+    # 바꿔 가며 시험한다(2026-12-02 점검). 예전에는 대여소 하나를 옮길 때마다 DataFrame을 자르고 정렬하고
+    # `iterrows()`로 돌았고, 군집별 목적함수 항의 캐시도 `try_move_node()` 호출마다 비웠다. 군집 배정과
+    # 로그는 같고 실계획 16세트의 조정이 3회 중앙값 92초에서 31초가 됐다(`tests/test_adjust_equivalence.py`).
+    coords = pick_drop[['lat', 'lon']].to_numpy()
+    lat, lon = coords[:, 0], coords[:, 1]
+    qty = pick_drop['rebal_qty'].to_numpy()
+    names = pick_drop['station_name'].to_numpy()
+    labels = pick_drop['cluster'].to_numpy().copy()
+    cache = {}                  # (군집, 구성원) → 군집별 항. 좌표 · 수량이 고정이라 조정 전체가 공유한다
+    moved = False               # 한 번이라도 옮겼는가(안 옮겼으면 받은 표를 그대로 돌려준다)
 
     # < 메인 반복문 (최대 MAX_ITER 만큼의 대여소 이동 발생) >
     for iter in range(MAX_ITER):
         print("\n" + "="*70)
         print(f"{iter} 번째 iteration")
 
-        # 상태 계산
-        balance = pick_drop.groupby('cluster')['rebal_qty'].sum()
-        c_size = pick_drop.groupby('cluster').size()
+        # 상태 계산 (옮긴 라벨을 반영한 표)
+        state = pick_drop.assign(cluster=labels) if moved else pick_drop
+        balance = state.groupby('cluster')['rebal_qty'].sum()
+        c_size = state.groupby('cluster').size()
 
         # 종료 조건
         if balance.abs().max() <= THRESHOLD:
@@ -445,11 +457,11 @@ def adjust_clustering(pick_drop):
             break
 
         # 현재 점수 계산
-        current_score = compute_objective(pick_drop, K, alpha, beta, gamma)
-        
+        current_score = compute_objective(state, K, alpha, beta, gamma, cache=cache)
+
         # 군집별 '중앙점' 계산
-        centers = compute_medoids(pick_drop)
-                                  
+        centers = compute_medoids(state)
+
         # cluster 후보 선정(노드를 보낼/받을)
         from_cand, to_cand = select_cluster_candidates(balance, c_size, K_SIZE, BALANCE_LIMIT)
         
@@ -472,17 +484,18 @@ def adjust_clustering(pick_drop):
             if not check_size_constraint(from_c, to_c, c_size, balance, MIN_SIZE, MAX_SIZE, BALANCE_LIMIT):
                 continue
 
-            # 이동 가능한 node
-            nodes = get_movable_nodes(pick_drop, from_c, to_c, balance, centers)
-            if nodes.empty:
+            # 이동 가능한 node (받을 군집의 중앙점에 가까운 순)
+            positions = movable_positions(labels, qty, lat, lon, from_c, balance[from_c],
+                                          centers.loc[to_c, 'lat'], centers.loc[to_c, 'lon'])
+            if len(positions) == 0:
                 continue
 
-            # 실제 이동
-            pick_drop, improved = (
-                try_move_node(pick_drop, nodes, to_c, current_score, K, alpha, beta, gamma)
-            )
+            # 실제 이동 (채택하면 labels가 제자리에서 바뀐다)
+            improved = try_move_position(labels, positions, to_c, current_score,
+                                         coords, qty, names, K, alpha, beta, gamma, cache)
 
             if improved:
+                moved = True
                 break
 
         if not improved:
@@ -490,7 +503,7 @@ def adjust_clustering(pick_drop):
             print("더 이상 개선 없음")
             break
 
-    return pick_drop
+    return pick_drop.assign(cluster=labels) if moved else pick_drop
 
 
 def has_pick_and_drop(pick_drop: pd.DataFrame) -> bool:

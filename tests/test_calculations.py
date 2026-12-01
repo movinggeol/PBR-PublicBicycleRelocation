@@ -1669,55 +1669,54 @@ def test_목적함수는_캐시_유무에_상관없이_같다():
         assert plain == first == again, "캐시가 값을 바꿨다"
 
 
+def _move_frame():
+    """이동 시도 시험용 4곳. 좌표 · 수량 · 이름은 조정 내내 고정이라 배열로 꺼낸다."""
+    import pandas as pd
+
+    frame = pd.DataFrame({
+        "cluster": [0, 0, 1, 1],
+        "lat": [36.30, 36.31, 36.40, 36.41],
+        "lon": [127.30, 127.31, 127.40, 127.41],
+        "rebal_qty": [5.0, -5.0, 7.0, -7.0],
+        "station_name": list("가나다라"),
+    })
+    return (frame, frame["cluster"].to_numpy().copy(), frame[["lat", "lon"]].to_numpy(),
+            frame["rebal_qty"].to_numpy(), frame["station_name"].to_numpy())
+
+
 def test_이동_시도가_원본을_건드리지_않는다():
-    """채택되지 않으면 입력 프레임이 **그대로** 돌아와야 한다.
+    """채택되지 않으면 라벨 배열이 **그대로** 돌아와야 한다.
 
     후보를 시험하려고 라벨 배열을 제자리에서 바꾸므로, 되돌리는 것을 빠뜨리면
-    다음 후보가 오염된 상태에서 평가된다.
+    다음 후보가 오염된 상태에서 평가된다. (예전 `try_move_node()`가 지키던 것을
+    `try_move_position()`으로 옮겨 그대로 지킨다, 2026-12-02 점검)
     """
-    import pandas as pd
-
     adjust = _load("pipeline/step1_cluster/adjust_module.py", "adjust_move")
-
-    frame = pd.DataFrame({
-        "cluster": [0, 0, 1, 1],
-        "lat": [36.30, 36.31, 36.40, 36.41],
-        "lon": [127.30, 127.31, 127.40, 127.41],
-        "rebal_qty": [5.0, -5.0, 7.0, -7.0],
-        "station_name": list("가나다라"),
-    })
-    before = frame.copy()
+    frame, labels, coords, qty, names = _move_frame()
+    before_frame, before_labels = frame.copy(), labels.copy()
 
     # 점수를 절대 못 내리는 문턱을 주면 아무것도 채택되지 않는다
-    out, moved = adjust.try_move_node(frame, frame.iloc[[0]], 1, -1e18,
-                                      2, 1, 100, 3000)
+    moved = adjust.try_move_position(labels, np.array([0, 1]), 1, -1e18,
+                                     coords, qty, names, 2, 1, 100, 3000, {})
 
     assert moved is False
-    pd.testing.assert_frame_equal(out, before)
-    pd.testing.assert_frame_equal(frame, before), "입력 프레임이 오염됐다"
+    assert labels.tolist() == before_labels.tolist(), "되돌리지 않아 라벨이 오염됐다"
+    pd.testing.assert_frame_equal(frame, before_frame), "입력 프레임이 오염됐다"
 
 
-def test_채택되면_그_대여소만_옮겨진다():
-    """받아들인 이동은 **한 칸만** 바꾼다."""
-    import pandas as pd
-
+def test_채택되면_그_대여소만_옮겨진다(capsys):
+    """받아들인 이동은 **한 칸만** 바꾼다. 로그 문구(`✅ MOVE`)도 그대로다."""
     adjust = _load("pipeline/step1_cluster/adjust_module.py", "adjust_move2")
-
-    frame = pd.DataFrame({
-        "cluster": [0, 0, 1, 1],
-        "lat": [36.30, 36.31, 36.40, 36.41],
-        "lon": [127.30, 127.31, 127.40, 127.41],
-        "rebal_qty": [5.0, -5.0, 7.0, -7.0],
-        "station_name": list("가나다라"),
-    })
+    frame, labels, coords, qty, names = _move_frame()
 
     # 문턱을 아주 크게 주면 첫 후보가 곧바로 채택된다
-    out, moved = adjust.try_move_node(frame, frame.iloc[[0]], 1, 1e18,
-                                      2, 1, 100, 3000)
+    moved = adjust.try_move_position(labels, np.array([0]), 1, 1e18,
+                                     coords, qty, names, 2, 1, 100, 3000, {})
 
     assert moved is True
-    assert out.loc[0, "cluster"] == 1
-    assert list(out["cluster"])[1:] == [0, 1, 1], "다른 행까지 바뀌었다"
+    assert labels[0] == 1
+    assert labels.tolist()[1:] == [0, 1, 1], "다른 행까지 바뀌었다"
+    assert "✅ MOVE 가 (5.0)\n 현재 점수 : 1e+18" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------- 순회거리 어림

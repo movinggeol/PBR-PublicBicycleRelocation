@@ -93,16 +93,19 @@ def _objective_parts(labels, coords, qty, K, alpha, beta, gamma, cache=None):
 
 
 def compute_objective(pick_drop: pd.DataFrame, K: int, alpha: float, beta: float,
-                      gamma: float, verbose: bool = False):
+                      gamma: float, verbose: bool = False, cache: dict = None):
     '''목적함수값(balance, size, distance) 계산.
 
     파이프라인·실험이 부르는 바깥 문이다. 안쪽 계산은 `_objective_parts()`가
     넘파이로 한다 — 결과는 같고 pandas 왕복이 없다.
+
+    `cache`는 `_objective_parts()`의 군집별 항 캐시다. 조정 루프가 반복마다 같은 캐시를 넘겨
+    손대지 않은 군집을 다시 재지 않게 한다(2026-12-02 점검). 값은 캐시가 있든 없든 같다.
     '''
     labels = pick_drop['cluster'].to_numpy()
     coords = pick_drop[['lat', 'lon']].to_numpy()
     qty = pick_drop['rebal_qty'].to_numpy()
-    score = _objective_parts(labels, coords, qty, K, alpha, beta, gamma)
+    score = _objective_parts(labels, coords, qty, K, alpha, beta, gamma, cache=cache)
 
     if verbose:
         print("objective:", score)
@@ -185,32 +188,26 @@ def make_cluster_pairs(centers: pd.DataFrame, from_cand: list, to_cand: list) :
     return pairs
 
 
-def get_movable_nodes(pick_drop: pd.DataFrame, from_c: int, to_c: int, balance: pd.DataFrame, centers: pd.DataFrame):
+def movable_positions(labels: np.ndarray, qty: np.ndarray, lat: np.ndarray, lon: np.ndarray,
+                      from_c, balance_from, center_lat: float, center_lon: float) -> np.ndarray:
+    '''이동 가능한 대여소의 **배열 위치**를, 받을 군집의 중앙점에 가까운 순으로 돌려준다.
+
+    예전 `get_movable_nodes()`가 하던 일이다. 보낼 군집(`from_c`)의 대여소 가운데 balance 부호에 맞는
+    쪽(수거 과잉이면 수거만, 배송 과잉이면 배송만)을 골라, 받을 군집 중앙점과의 맨해튼 거리 오름차순으로
+    늘어놓는다. 예전에는 DataFrame을 복사해 `sort_values('dist')`로 정렬했고 후보 군집 쌍마다 불렀다.
+
+    ⚠️ **거리가 같은 대여소의 순서까지 같아야 한다.** pandas의 `sort_values`는 단일 열에서
+    `argsort(kind='quicksort')`를 부르므로 여기서도 같은 종류로 부른다. 안정 정렬로 바꾸면 동률에서
+    다른 대여소를 먼저 시험해 군집 배정이 달라질 수 있다(`tests/test_adjust_equivalence.py`가 지킨다).
     '''
-    이동 가능한 node 추출
-    '''
+    sign_ok = (qty < 0) if balance_from < 0 else (qty > 0)     # balance < 0 : pick 이동, 아니면 drop 이동
+    positions = np.flatnonzero((labels == from_c) & sign_ok)
+    if len(positions) == 0:
+        return positions
 
-    # from
-    nodes = pick_drop[pick_drop['cluster'] == from_c].copy()
-
-    if balance[from_c] < 0:                     # balance < 0 : pick 이동
-        nodes = nodes[nodes['rebal_qty'] < 0]
-    else:                                       # balance > 0 : drop 이동
-        nodes = nodes[nodes['rebal_qty'] > 0]
-
-    if nodes.empty:
-        return nodes
-
-    # '보낼 군집'과 가까운 node 우선 (맨해튼 거리 기반)
-    nodes['dist'] = (
-        abs(nodes['lat'] - centers.loc[to_c, 'lat']) +
-        abs(nodes['lon'] - centers.loc[to_c, 'lon'])
-    )
-
-    nodes = nodes.sort_values('dist')
-
-    return nodes
-
+    # '받을 군집'과 가까운 node 우선 (맨해튼 거리 기반)
+    dist = np.abs(lat[positions] - center_lat) + np.abs(lon[positions] - center_lon)
+    return positions[np.argsort(dist, kind='quicksort')]
 
 
 def check_size_constraint(from_c: int, to_c: int, c_size: pd.DataFrame, balance: pd.DataFrame, MIN_SIZE: int, MAX_SIZE: int, BALANCE_LIMIT: int):
@@ -238,35 +235,22 @@ def check_size_constraint(from_c: int, to_c: int, c_size: pd.DataFrame, balance:
     return True
 
 
-def try_move_node(
-        pick_drop: pd.DataFrame, nodes: pd.DataFrame, to_c: int, current_score: float,                     K: int, alpha: float, beta: float, gamma: float
-        ):
-    '''대여소 하나를 `to_c`로 옮겨 점수가 내려가면 채택한다.
+def try_move_position(labels: np.ndarray, positions: np.ndarray, to_c, current_score: float,
+                      coords: np.ndarray, qty: np.ndarray, names: np.ndarray,
+                      K: int, alpha: float, beta: float, gamma: float, cache: dict) -> bool:
+    '''대여소 하나를 `to_c`로 옮겨 점수가 내려가면 채택한다. 채택하면 `labels`를 **제자리에서** 고치고 True다.
 
-    **후보마다 DataFrame을 복사하지 않는다** (1.26.8). 예전에는 후보 하나를
-    시험할 때마다 `pick_drop.copy()`를 하고 목적함수를 pandas로 다시 냈다 —
-    실데이터에서 목적함수가 7,855회 불려 29.6초가 들었고, 그중 pandas
-    `__getitem__`만 12초였다.
+    `positions`는 `movable_positions()`가 준 순서다. 앞에서부터 한 칸씩 라벨을 바꿔 목적함수를 재고,
+    처음 점수가 내려가는 것을 채택한다. 못 찾으면 `labels`는 그대로이고 False다.
 
-    지금은 **라벨 배열 한 칸만 바꿔** 넘파이로 점수를 내고, **채택된 경우에만**
-    DataFrame을 복사한다. 결과는 예전과 완전히 같다(무작위 입력 검증).
+    **`cache`는 조정 전체가 함께 쓴다** (2026-12-02 점검). 군집별 항은 구성원이 같으면 값이 같고 좌표 ·
+    수량은 조정 내내 고정이므로, 예전처럼 호출마다 비워 16개 군집을 처음부터 다시 재지 않는다.
+    예전 `try_move_node()`는 호출마다 캐시를 새로 만들고 `iterrows()`로 행을 돌며 `pick_drop`의
+    색인 사전을 매번 다시 만들었다. 실계획 16세트의 조정이 3회 중앙값 92초에서 31초가 됐다.
+
+    **결과는 예전과 같다.** 후보를 시험하는 순서, 점수 비교(`<`), 채택하면 멈추는 규칙을 그대로 두었다.
     '''
-    labels = pick_drop['cluster'].to_numpy().copy()
-    coords = pick_drop[['lat', 'lon']].to_numpy()
-    qty = pick_drop['rebal_qty'].to_numpy()
-
-    # 후보를 하나씩 시험하는 동안 **손대지 않은 군집은 그대로**다. 그 항을
-    # 재사용한다 — 후보마다 16개 군집을 전부 다시 재던 것을 2개로 줄인다.
-    cache = {}
-
-    # 행 라벨(index) → 배열 위치. nodes가 넘겨주는 것은 DataFrame의 index다.
-    position = {label: i for i, label in enumerate(pick_drop.index)}
-
-    for idx, row in nodes.iterrows():
-        i = position.get(idx)
-        if i is None:
-            continue
-
+    for i in positions:
         before = labels[i]
         if before == to_c:
             continue
@@ -278,14 +262,12 @@ def try_move_node(
         if new_score < current_score:
             print(
                 f"✅ MOVE "
-                f"{row['station_name']} "
-                f"({row['rebal_qty']})"
+                f"{names[i]} "
+                f"({qty[i].item()})"
                 f"\n 현재 점수 : {current_score}"
             )
-            moved = pick_drop.copy()
-            moved.loc[idx, 'cluster'] = to_c
-            return moved, True
+            return True
 
         labels[i] = before          # 되돌린다 — 다음 후보를 같은 조건에서 본다
 
-    return pick_drop, False
+    return False

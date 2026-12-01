@@ -86,12 +86,16 @@ EXPERIMENTS 56장 K를 운영 코드로 옮긴 것이다. 시험 날 35회차와
 | 함수 | 역할 |
 | --- | --- |
 | `compute_medoids` | 군집별 메도이드(맨해튼 거리합 최소점) 계산 |
-| `compute_objective` | 목적함수 점수 계산 |
+| `compute_objective` | 목적함수 점수 계산. `cache`를 주면 군집별 항을 재사용한다(조정 전체가 하나를 공유) |
 | `select_cluster_candidates` | 노드를 보낼(from)/받을(to) 군집 후보 선정 (size 기준 + balance emergency) |
 | `make_cluster_pairs` | 군집 쌍을 중심 간 거리 오름차순으로 생성 |
-| `get_movable_nodes` | balance 부호에 맞는(Pick 과잉이면 Pick만) 이동 가능 노드 추출 |
+| `movable_positions` | balance 부호에 맞는(Pick 과잉이면 Pick만) 이동 가능 대여소의 배열 위치를 받을 군집 중앙점에 가까운 순으로 돌려준다 |
 | `check_size_constraint` | 이동 후 size 제약 확인 (emergency 시 무시) |
-| `try_move_node` | 점수가 개선되는 첫 이동을 적용 |
+| `try_move_position` | 점수가 개선되는 첫 이동을 라벨 배열에 적용 (`✅ MOVE` 로그) |
+
+조정은 좌표 · 수량 · 이름을 배열로 한 번만 꺼내고 군집 라벨만 한 칸씩 바꿔 가며 시험한다. 예전 `get_movable_nodes()` ·
+`try_move_node()`(DataFrame을 자르고 정렬하고 `iterrows()`로 돌았다)와 **군집 배정과 로그가 같다**. 옛 구현은
+`tests/test_adjust_equivalence.py`에 사본으로 남겨 두고 씨앗을 고정한 무작위 입력에서 대조한다(2026-12-02 점검).
 
 ### `st_visualization.py`
 - **입력**: `top{duration} ({now}).csv` (DB `pick_drop` 먼저, 비었으면 CSV — 둘 다 없으면 그 회차를 건너뛴다)
@@ -185,6 +189,7 @@ EXPERIMENTS 56장 K를 운영 코드로 옮긴 것이다. 시험 날 35회차와
 | 우선순위 | 문제 |
 | --- | --- |
 | ✅ | ~~`try_move_node()`가 이동 후보마다 `pick_drop.copy()` + 전체 목적함수 재계산 → 실행 5분 이상~~ — 1.23.8(넘파이화)·1.26.8(후보 복사 제거·군집별 캐시)로 step1이 374초 → 약 20초, 결과는 동일 |
+| ✅ | ~~조정이 대여소 하나를 옮길 때마다 DataFrame을 자르고 `iterrows()`로 돌며 캐시를 호출마다 비움~~. 좌표 · 수량 · 이름을 배열로 한 번만 꺼내고 캐시를 조정 전체가 공유한다. 실계획 16세트의 조정이 3회 중앙값 92초에서 31초로 줄었고 군집 배정 · 로그는 같다(`tests/test_adjust_equivalence.py`, 2026-12-02 점검) |
 | ✅ | ~~상위 50개 컷·target_cluster_size=7 등 매직 넘버~~ — 1.18.8에서 설정으로 분리했고, `target_cluster_size`는 1.19.1에서 작업량 추정으로 대체돼 사라졌다 |
 | 🟢 | 거리 항이 위경도 '도' 단위라 값이 작고 직관적이지 않음 — km로 바꾸면 γ를 해석하기 쉬워짐 |
 
