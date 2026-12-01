@@ -641,6 +641,39 @@ def test_도구들이_DB_경로를_짐작하지_않는다():
         assert "active_db_path" in body, f"{name}이 열린 DB 경로를 쓰지 않는다"
 
 
+def test_연결을_with에_그대로_걸지_않는다():
+    """`with sqlite3.connect(...) as conn:`은 연결을 닫지 않는다 (2026-12-02 점검).
+
+    sqlite3 연결의 `with`는 커밋 · 롤백만 맡는다(`db.session()` 설명). 그런데도
+    `tools/transfer_run.py` 두 곳과 `export_collected.py`는 내보낸 파일을, `csv_to_db.py`는
+    본 DB를 이 꼴로 열어 둔 채 끝내고 있었다(파이썬 3.13부터 ResourceWarning). 한 도구가
+    배운 것이 옆 도구에 닿지 않았던 일(위 시험)과 같은 부류라 구문 트리로 전부 훑는다.
+    닫으려면 `db.session()`이나 `contextlib.closing()`으로 감싼다.
+    """
+    import ast
+
+    root = Path(__file__).resolve().parents[1]
+    files = [*root.glob("*.py"), *(root / "tools").glob("*.py"),
+             *(root / "pipeline").rglob("*.py"), *(root / "webapp").rglob("*.py")]
+    found = []
+    for path in files:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.With, ast.AsyncWith)):
+                continue
+            for item in node.items:
+                call = item.context_expr
+                if not isinstance(call, ast.Call):
+                    continue
+                func = call.func
+                bare = (isinstance(func, ast.Attribute) and func.attr == "connect"
+                        and isinstance(func.value, ast.Name) and func.value.id in ("sqlite3", "db"))
+                if bare or (isinstance(func, ast.Name) and func.id == "connect"):
+                    found.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert files, "훑을 파일을 찾지 못했다"
+    assert not found, f"연결을 닫지 않는 with 문: {found}"
+
+
 def test_distinct_values는_SELECT_DISTINCT와_같다(conn):
     """인덱스를 건너뛰며 읽어도 `SELECT DISTINCT … ORDER BY`와 같은 값이다 (2026-10-08 점검).
 

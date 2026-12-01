@@ -185,9 +185,10 @@ def test_weekday_and_holiday_differ(prepared):
 def test_day_type_is_recorded_in_runs(prepared):
     """어느 구분으로 돌린 실행인지 DB에 남는다(파일명에는 안 들어간다)."""
     import sqlite3
+    from contextlib import closing
 
     _rebal(prepared, "holiday")
-    with sqlite3.connect(prepared["PBR_DB_PATH"]) as conn:
+    with closing(sqlite3.connect(prepared["PBR_DB_PATH"])) as conn:
         row = conn.execute(
             "SELECT day_type FROM runs WHERE run_label = ?", (LABEL,)).fetchone()
 

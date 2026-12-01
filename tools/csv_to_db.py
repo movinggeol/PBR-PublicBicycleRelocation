@@ -78,9 +78,8 @@ def main() -> int:
 
     config = get_runtime_config()
 
-    with db.connect() as conn:
-        db.init_schema(conn)
-
+    # session()이 스키마를 보장하고 끝나면 닫는다. 연결의 with는 닫지 않는다(db.session() 설명).
+    with db.session() as conn:
         if args.list:
             runs = db.list_runs(conn)
             print(runs.to_string(index=False) if not runs.empty else "적재된 실행 이력이 없습니다.")

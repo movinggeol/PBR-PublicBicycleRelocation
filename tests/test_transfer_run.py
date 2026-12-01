@@ -17,6 +17,7 @@ import importlib.util
 import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pandas as pd
@@ -80,6 +81,31 @@ def test_export_import_preserves_live_stock(tool, tmp_path, monkeypatch):
 
     assert got["stock"].tolist() == info["stock"].tolist()
     assert got["parking_lot"].tolist() == info["parking_lot"].tolist()
+
+
+def test_내보낸_파일의_연결을_닫는다(tool, tmp_path):
+    """`with sqlite3.connect(...)`는 커밋만 하고 연결을 닫지 않았다 (2026-12-02 점검).
+
+    파이썬 3.13부터 닫지 않은 연결은 회수될 때 ResourceWarning을 낸다. 전체 점검에서
+    `export_run()` · `export_runs()`가 내보낸 파일의 연결을 열어 둔 채 끝내는 것이
+    tracemalloc으로 잡혔다. 둘 다 부른 뒤 회수해도 경고가 없어야 한다.
+    """
+    import gc
+    import warnings
+
+    import db
+
+    seed_run()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        with db.session() as conn:
+            tool.export_run(conn, "2026-08-11 real", tmp_path / "하나.db")
+            tool.export_runs(conn, ["2026-08-11 real"], tmp_path / "여럿.db")
+        gc.collect()
+
+    leaks = [str(w.message) for w in caught
+             if issubclass(w.category, ResourceWarning) and "unclosed database" in str(w.message)]
+    assert not leaks, leaks
 
 
 def test_import_refuses_existing_label(tool, tmp_path):
@@ -191,7 +217,7 @@ def test_cli_roundtrip(tmp_path, monkeypatch):
     subprocess.run([sys.executable, "tools/transfer_run.py", "--import", str(out)],
                    env=env, check=True, cwd=PROJECT_ROOT)
 
-    with sqlite3.connect(target) as conn:
+    with closing(sqlite3.connect(target)) as conn:
         stock = conn.execute(
             "SELECT stock FROM station_info WHERE run_label = '라벨'").fetchone()[0]
     assert stock == 42

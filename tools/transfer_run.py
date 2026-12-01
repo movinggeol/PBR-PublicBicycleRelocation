@@ -51,6 +51,7 @@ from __future__ import annotations
 import argparse
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -134,7 +135,8 @@ def export_run(conn, label: str, out_path: Path) -> dict:
         raise SystemExit(f"{out_path}가 이미 있습니다. 지우거나 다른 이름을 주십시오.")
 
     counts: dict = {}
-    with sqlite3.connect(out_path) as target:
+    # 연결의 with는 커밋 · 롤백만 맡고 닫지 않는다(db.session() 설명). 닫기는 closing이 맡는다.
+    with closing(sqlite3.connect(out_path)) as target, target:
         # 스키마는 정본(db.SCHEMA)을 그대로 쓴다 — 받는 쪽과 컬럼이 어긋나지 않게.
         db.init_schema(target)
         for table in RUN_TABLES:
@@ -164,7 +166,7 @@ def export_runs(conn, labels: list, out_path: Path) -> dict:
         raise SystemExit(f"{out_path}가 이미 있습니다. 지우거나 다른 이름을 주십시오.")
 
     counts: dict = {}
-    with sqlite3.connect(out_path) as target:
+    with closing(sqlite3.connect(out_path)) as target, target:    # 닫기까지(export_run 참고)
         db.init_schema(target)
         for table in RUN_TABLES:
             for label in labels:

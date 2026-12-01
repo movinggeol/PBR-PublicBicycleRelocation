@@ -13,6 +13,7 @@ DB는 conftest의 isolate_db가 임시 경로로 돌린다. API는 부르지 않
 """
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import pandas as pd
@@ -22,6 +23,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
 import db
+import tools.export_collected as export_collected
 import tools.merge_stock as merge
 
 WEEKDAY = "2026-08-24"        # 월요일
@@ -149,7 +151,7 @@ def test_DB_파일의_TMAP_고정패널도_합쳐진다(tmp_path):
     """
     import sqlite3
     source = make_source_db(tmp_path / "c.db", SUNDAY, {"22:00": (5, 5, 5)})
-    with sqlite3.connect(source) as conn:
+    with closing(sqlite3.connect(source)) as conn:
         db.init_schema(conn)
         conn.executemany(
             "INSERT INTO road_leg (run_label, duration, cluster, leg,"
@@ -299,7 +301,7 @@ def test_모의_실행이_마스터와_도로도_보여준다(tmp_path, capsys):
     손으로 세야 했다). 예행이 세 갈래를 모두 말하는지 지킨다.
     """
     source = make_source_db(tmp_path / "c.db", SUNDAY, {"22:00": (5, 5, 5)})
-    with sqlite3.connect(source) as conn:
+    with closing(sqlite3.connect(source)) as conn:
         db.init_schema(conn)
         conn.execute(
             "INSERT INTO road_leg (run_label, duration, cluster, leg,"
@@ -326,7 +328,7 @@ def test_예행이_실제_저장과_같은_수를_말한다(tmp_path, capsys):
 
     source = make_source_db(tmp_path / "c.db", WEEKDAY,
                             {"09:00": (99, 99, 99), "10:00": (7, 7, 7)})
-    with sqlite3.connect(source) as conn:
+    with closing(sqlite3.connect(source)) as conn:
         db.init_schema(conn)
         conn.execute(
             "INSERT INTO road_leg (run_label, duration, cluster, leg,"
@@ -344,3 +346,29 @@ def test_예행이_실제_저장과_같은_수를_말한다(tmp_path, capsys):
     assert "새로 채움 : 3행" in 본실행            # 예행이 말한 그대로다
     assert "TMAP 실측 : 1행" in 본실행
     assert stock_at(f"{WEEKDAY} 09:00") == 3     # 먼저 있던 값이 이긴다
+
+
+def test_수집분을_내보낸_파일의_연결을_닫는다(tmp_path):
+    """병합의 원천을 만드는 `export_collected.export()`도 내보낸 파일을 닫아야 한다 (2026-12-02 점검).
+
+    `with sqlite3.connect(...)`는 커밋만 하고 연결을 닫지 않는다. 파이썬 3.13부터
+    회수될 때 ResourceWarning이 나고, 윈도우에서는 그때까지 파일이 잡혀 있다.
+    """
+    import gc
+    import warnings
+
+    with db.session() as conn:
+        db.save_stock_snapshot(conn, f"{WEEKDAY} 09:00", sample_frame())
+        db.save_stock_master(conn, WEEKDAY, sample_frame())
+
+    out = tmp_path / "내보냄.db"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always", ResourceWarning)
+        with db.session() as conn:
+            counts = export_collected.export(conn, out, "", "", with_road=True)
+        gc.collect()
+
+    assert counts["stock_history"] == 3
+    leaks = [str(w.message) for w in caught
+             if issubclass(w.category, ResourceWarning) and "unclosed database" in str(w.message)]
+    assert not leaks, leaks

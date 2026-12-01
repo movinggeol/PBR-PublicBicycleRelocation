@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -122,7 +123,8 @@ def export(conn, out_path: Path, date_from: str, date_to: str,
             "SELECT * FROM road_leg WHERE run_label LIKE 'roadprobe%'", conn)
 
     counts: dict = {}
-    with sqlite3.connect(out_path) as target:
+    # 연결의 with는 커밋 · 롤백만 맡고 닫지 않는다(db.session() 설명). 닫기는 closing이 맡는다.
+    with closing(sqlite3.connect(out_path)) as target, target:
         db.init_schema(target)              # 스키마는 정본을 그대로 쓴다
         stock.to_sql("stock_history", target, if_exists="append", index=False)
         counts["stock_history"] = len(stock)
