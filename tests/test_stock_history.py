@@ -387,6 +387,20 @@ def test_현황은_기대_격자와_대조해_결측을_센다(history_dir):
     assert row["결측"] == 46     # 로그가 아니라 격자와 대조한다(절전은 로그도 안 남긴다)
 
 
+def test_현황은_틱이_하나도_없는_날도_결측_행으로_낸다(history_dir):
+    """틱으로 묶기만 하면 PC가 종일 꺼진 날은 표에서 사라졌다. `/collect`가 11-27 · 11-29를 건너뛰고도
+    아무 말이 없었다(2026-12-02 웹 점검). 가장 나쁜 날이 가장 안 보이면 안 된다."""
+    with db.session() as conn:
+        db.save_stock_snapshot(conn, "2026-08-24 09:00", sample_frame())
+        db.save_stock_snapshot(conn, "2026-08-26 09:00", sample_frame())
+
+    table = collector.coverage(*WINDOW, INTERVAL).set_index("날짜")
+    assert list(table.index) == ["2026-08-24", "2026-08-25", "2026-08-26"], "빈 날이 빠졌다"
+    blank = table.loc["2026-08-25"]
+    assert blank["틱"] == 0 and blank["결측"] == blank["기대"] == 49
+    assert blank["상태"] == "결측" and blank["구간"] == 0 and blank["덮은 시간"] == "-"
+
+
 def test_현황은_오늘_창이_아니라_그날_창으로_기대를_센다(history_dir):
     """🔴 오늘 창을 모든 날에 적용하면 **옛 날짜가 통째로 결측**이 된다 (2026-09-14 발견).
 

@@ -1818,21 +1818,37 @@ def _file_scope(groups: list, run_label: Optional[str],
     runs = store.run_labels()
     labels = runs["run_label"].astype(str).tolist() if not runs.empty else []
     if not run_label:
-        return {"groups": catalog.tag_runs(groups, labels), "selected_run": None,
-                "selected_duration": None, "known_run": True}
+        return {"groups": _tag_rounds(catalog.tag_runs(groups, labels), None),
+                "selected_run": None, "selected_duration": None, "known_run": True}
     period = None
     if not runs.empty and "period" in runs:
         hit = runs.loc[runs["run_label"] == run_label, "period"]
         if len(hit) and pd.notna(hit.iloc[0]):
             period = str(hit.iloc[0])
     return {
-        "groups": catalog.for_run(groups, run_label, labels,
-                                  duration=duration or None, period=period),
+        "groups": _tag_rounds(catalog.for_run(groups, run_label, labels,
+                                              duration=duration or None, period=period), run_label),
         "selected_run": run_label,
         "selected_duration": duration or None,
         # DB에 기록된 실행인가 — 아니면 '그런 실행이 없습니다'라고 먼저 말한다.
         "known_run": run_label in set(labels),
     }
+
+
+def _tag_rounds(groups: list, run_label: Optional[str]) -> list:
+    """파일마다 회차 코드(`round`)와 읽히는 이름(`round_label`, '05~10시 (출근)')을 단다.
+
+    `/maps` · `/data` 목록이 `clusterd_map_20_05 (…).html`처럼 파일 이름만 보여 줘, 다른 화면이 부르는
+    회차 이름과 맞대 보려면 코드를 머릿속으로 바꿔야 했다(2026-12-02 점검). 실행은 고른 것, 없으면
+    `tag_runs()`가 단 그 파일의 실행이다. 회차가 없는 파일(스냅샷 · 순수요)은 None이다.
+    """
+    for group in groups:
+        for entry in group.get("entries", []):
+            owner = run_label or entry.get("run_label")
+            code = catalog.round_of(entry["name"], owner) if owner else None
+            entry["round"] = code
+            entry["round_label"] = DURATION_LABELS.get(code, code) if code else None
+    return groups
 
 
 @app.get("/maps")
@@ -1851,6 +1867,14 @@ def maps_page(request: Request, run_label: Optional[str] = None,
                 district = dict(found, duration=pick, durations=rounds,
                                 svg=district_view.map_svg(found["rows"]))
     context["district"] = district
+    # 미리보기 지도도 **같은 회차**로 (2026-12-02 점검). 실행을 고르고 회차를 안 고르면 구별 표는
+    # 첫 회차(출근)인데, 지도 세 장은 분류마다 수정 시각이 가장 늦은 것이라 군집 · 불균형은 옛 야간,
+    # 경로는 낮이 떴다. 한 화면에 회차 셋이 섞였다. 회차 이름은 `_tag_rounds()`가 달고, 구별 표의 회차가
+    # 있으면 그 지도를 앞세운다(없는 분류는 전처럼 가장 최근 것).
+    focus = district["duration"] if district else duration
+    for group in context["groups"]:
+        matched = [e for e in group["entries"] if focus and e["round"] == focus]
+        group["preview"] = (matched or group["entries"] or [None])[0]
     return templates.TemplateResponse(request, "maps.html", context)
 
 

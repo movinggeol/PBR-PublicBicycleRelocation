@@ -242,7 +242,7 @@ def run_of(name: str, labels: Iterable[str]) -> Optional[str]:
     return best
 
 
-def _round_of(name: str, label: str) -> Optional[str]:
+def round_of(name: str, label: str) -> Optional[str]:
     """꼬리 ` ({label}).ext` 앞의 줄기가 끝나는 회차 코드(`project_config.DURATIONS`). 없으면 None.
 
     스냅샷(`대여소별_자전거대수 (X).csv`)처럼 회차가 없는 파일은 None — 회차로 좁혀도 남긴다
@@ -283,7 +283,7 @@ def for_run(groups: List[Dict], run_label: str, labels: Iterable[str], *,
             name = entry["name"]
             owner = run_of(name, known)
             if owner == run_label:
-                code = _round_of(name, run_label)
+                code = round_of(name, run_label)
                 if duration and code is not None and code != duration:
                     continue
                 kept.append(entry)

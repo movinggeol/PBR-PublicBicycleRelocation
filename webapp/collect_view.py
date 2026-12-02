@@ -170,7 +170,8 @@ def context(readonly: bool = False) -> dict:
         # 09~17시 시절의 "하루 49틱 기대"를 보여 줬다. 표의 '기대' 열은 그날
         # 창(`expected_slots_on`)이 맞고, 타일은 오늘 기준이 맞다.
         "expected": int(tool.expected_ticks(start, end, interval)),
-        "days": len(rows),
+        # 받은 날만 센다. 표에는 틱이 0인 날(종일 꺼진 날)도 결측 행으로 있다(2026-12-02).
+        "days": sum(1 for r in rows if r["틱"] > 0),
         "stations": store.stock_station_count(),
         "span": f"{rows[0]['날짜']} ~ {last_seen}",
         "last_seen": last_seen,

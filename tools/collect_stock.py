@@ -508,8 +508,22 @@ def coverage(start: clock, end: clock, interval: int) -> pd.DataFrame:
     now = moment.time()
 
     rows = []
-    for day, group in stamps.groupby(stamps.dt.strftime("%Y-%m-%d")):
+    by_day = dict(tuple(stamps.groupby(stamps.dt.strftime("%Y-%m-%d"))))
+    # 🔴 **틱이 하나도 없는 날도 행으로 낸다**(2026-12-02 웹 점검). 틱으로 묶기만 하면 PC가 종일
+    # 꺼져 있던 날은 표에서 사라져, `/collect`가 11-27 · 11-29를 건너뛰고도 아무 말이 없었다.
+    # 가장 나쁜 날이 가장 안 보였다. 첫 날부터 마지막 날까지 하루씩 걷고, 그날 기대 슬롯이 없으면
+    # (수집하지 않는 날) 그대로 건너뛴다.
+    first, last = min(by_day), max(by_day)
+    for day in pd.date_range(first, last, freq="D").strftime("%Y-%m-%d"):
         stamp = datetime.strptime(day, "%Y-%m-%d").date()
+        if day not in by_day:
+            expected = expected_slots_on(stamp, until=moment if stamp == today else None)
+            if expected:
+                kind = "휴일" if is_holiday(stamp) else "평일"
+                rows.append(dict(zip(columns, [day, kind, 0, len(expected), len(expected),
+                                               failures.get(day, 0), 0, "-", "결측"])))
+            continue
+        group = by_day[day]
         count = int(len(group))
         # 오늘 창이 아니라 **그 시각의** 창으로, 개수가 아니라 **슬롯**으로 센다(1.26.277).
         # 예전 `max(기대 − 실제, 0)`은 창 밖에서 받은 틱이 창 안의 빈자리를 메웠다 —
@@ -558,7 +572,11 @@ def print_status(start: clock, end: clock, interval: int,
         return (f"평일 {int((frame['요일'] == '평일').sum())}"
                 f" · 휴일 {int((frame['요일'] == '휴일').sum())}")
 
-    print(f"  누적     : {len(table)}일 · {total_ticks}틱  ({by_kind(table)})")
+    # 틱이 0인 날(종일 꺼져 있던 날)도 표에 행으로 있다 — 누적 일수는 받은 날만 센다.
+    seen = table.loc[table["틱"] > 0]
+    blank = len(table) - len(seen)
+    print(f"  누적     : {len(seen)}일 · {total_ticks}틱  ({by_kind(seen)})"
+          + (f" · 하루 종일 빈 날 {blank}일" if blank else ""))
     print(f"  기간     : {table['날짜'].iloc[0]} ~ {table['날짜'].iloc[-1]}")
 
     intact = table.loc[table["상태"] == "온전"]

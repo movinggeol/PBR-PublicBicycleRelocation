@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import project_config
-from project_config import DURATIONS, FLEET_SIZE, VEHICLES_PER_ROUND
+from project_config import DURATION_LABELS, DURATIONS, FLEET_SIZE, VEHICLES_PER_ROUND
 from webapp import app as app_module
 from webapp import jobs
 from webapp.app import app
@@ -4433,6 +4433,54 @@ def test_지도_미리보기는_어느_실행의_것인지_밝힌다(client, mon
                         lambda: pd.DataFrame({"run_label": [run], "period": ["26년 03월"]}))
     caption = client.get("/maps").text.split("<figcaption", 1)[1].split("</figcaption>", 1)[0]
     assert "가장 최근에 그린" in caption and f">{run}</a>" in caption, caption
+
+
+def test_실행을_고른_지도_미리보기는_구별_표와_같은_회차다(client, monkeypatch):
+    """실행을 고르고 회차를 안 고르면 구별 표는 첫 회차인데, 미리보기 지도는 분류마다 가장 늦게 그린
+    것이라 한 화면에 회차 셋(출근 표 · 옛 야간 군집 · 낮 경로)이 섞였다(2026-12-02 브라우저 점검).
+    미리보기는 구별 표의 회차를 따르고, 캡션과 목록에 파일 이름 대신 읽히는 회차 이름을 붙인다."""
+    run = "2026-11-10 12"
+    first, last = DURATIONS[0], DURATIONS[-1]
+    # 마지막 회차를 **나중에** 그렸다 — 수정 시각만 보면 그쪽이 미리보기로 뜬다.
+    monkeypatch.setattr(app_module.catalog, "list_maps", lambda: _file_groups(
+        {"군집": [f"clusterd_map{last} ({run}).html", f"clusterd_map{first} ({run}).html"],
+         "경로": [f"vrp_map{last} ({run}).html"]}))
+    monkeypatch.setattr(app_module.store, "run_labels",
+                        lambda: pd.DataFrame({"run_label": [run], "period": ["26년 03월"]}))
+    total = {"worked": 1, "stations": 2, "pick": 1, "drop": 1, "before": 2376.0, "after": 1840.0,
+             "cut_pct": 22.6}
+    monkeypatch.setattr(app_module.district_view, "run_durations", lambda label: [first, last])
+    monkeypatch.setattr(app_module.district_view, "summary",
+                        lambda label, d: {"rows": [dict(total, name="서구", worked_pct=78.4)],
+                                          "total": total})
+    monkeypatch.setattr(app_module.district_view, "map_svg", lambda rows: "<svg></svg>")
+
+    html = client.get("/maps", params={"run_label": run}).text
+    captions = re.findall(r"<figcaption[^>]*>(.*?)</figcaption>", html, re.S)
+    assert f"clusterd_map{first} ({run}).html" in captions[0], "구별 표와 다른 회차의 군집 지도가 떴다"
+    assert DURATION_LABELS[first] in captions[0]
+    # 그 회차 지도가 없는 분류는 가장 최근 것으로 물러서되, 어느 회차인지 밝힌다.
+    assert f"vrp_map{last} ({run}).html" in captions[1] and DURATION_LABELS[last] in captions[1]
+    assert f"<b>{DURATION_LABELS[last]}</b> · clusterd_map{last}" in html, "목록에 회차 이름이 없다"
+    # 큰 수는 다른 화면과 같이 천 단위로 끊는다.
+    assert "2,376 → 1,840" in html
+
+
+def test_데이터_목록도_파일_이름_앞에_회차_이름을_단다(client, monkeypatch):
+    """`route_summary_20_05 (…).csv`만으로는 다른 화면의 '20~05시 (옛 야간)'과 맞대기 어렵다(2026-12-02 점검).
+    회차가 없는 스냅샷에는 붙이지 않고, 큰 크기는 천 단위로 끊는다."""
+    run = "2026-11-10 12"
+    groups = _file_groups({"요약": [f"route_summary{DURATIONS[0]} ({run}).csv"],
+                           "재고": [f"대여소별_자전거대수 ({run}).csv"]})
+    groups[1]["entries"][0]["size_kb"] = 2959
+    monkeypatch.setattr(app_module.catalog, "list_csvs", lambda: groups)
+    monkeypatch.setattr(app_module.store, "run_labels",
+                        lambda: pd.DataFrame({"run_label": [run], "period": ["26년 03월"]}))
+    for params in ({}, {"run_label": run}):
+        html = client.get("/data", params=params).text
+        assert f"<b>{DURATION_LABELS[DURATIONS[0]]}</b> · route_summary{DURATIONS[0]}" in html
+        assert f'data-label=""><b>' not in html.split(f"대여소별_자전거대수 ({run}).csv")[0][-40:]
+        assert "2,959 KB" in html
 
 
 def test_지도_파일은_좁은_틀용_범례_스타일을_끼워_보낸다(client, monkeypatch, tmp_path):
