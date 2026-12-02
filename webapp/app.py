@@ -696,7 +696,8 @@ def _index_context(error: Optional[str] = None,
     # 계산해도 곧바로 선택지에 나와야 하기 때문이다(project_config의 상수는
     # import 시점에 굳는다).
     periods = available_periods()
-    saved_kinds, saved_runs = saved_run_kinds(_saved_runs(), kind)
+    all_runs = _saved_runs()
+    saved_kinds, saved_runs = saved_run_kinds(all_runs, kind)
     return {
         "defaults": {
             "now": _suggested_now(),
@@ -735,7 +736,10 @@ def _index_context(error: Optional[str] = None,
         "typical_vehicles": _typical_vehicles(),
         "running": jobs.running_job(),
         "jobs": jobs.list_jobs()[:15],
-        "latest": catalog.latest_outputs(),
+        # 회차 이름은 `/maps` · `/data`와 같은 한 벌(`_tag_rounds`)로 단다. 파일 이름만 보여
+        # 'imbalance_map_20_05'가 어느 회차인지 코드를 바꿔 읽어야 했다(2026-12-02 점검).
+        "latest": _tag_rounds(catalog.tag_runs(
+            catalog.latest_outputs(), [r["run_label"] for r in all_runs]), None),
         "pipeline_runs": saved_runs,
         "saved_kinds": saved_kinds,
         # 종류를 바꾸고 돌아오면 쪽 넘기기가 1쪽에서 시작해 방금 고친 행이 숨었다

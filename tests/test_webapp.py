@@ -4483,6 +4483,20 @@ def test_데이터_목록도_파일_이름_앞에_회차_이름을_단다(client
         assert "2,959 KB" in html
 
 
+def test_실행_화면_최신_산출물도_회차_이름을_달고_카드마다_분류를_보인다(client, monkeypatch):
+    """`/run`의 최신 산출물은 `/maps` · `/data`와 달리 파일 이름만 보였고, 390px에서 카드로 눕히면
+    둘째 카드부터 '분류' 옆이 비었다(2026-12-02 점검). 둘째 행의 분류 이름은 카드에서만 보이게 감싼다."""
+    run = "2026-11-10 12"
+    groups = _file_groups({"군집 지도": [f"clusterd_map{DURATIONS[0]} ({run}).html",
+                                       f"clusterd_map{DURATIONS[1]} ({run}).html"]})
+    monkeypatch.setattr(app_module.catalog, "latest_outputs", lambda: groups)
+    monkeypatch.setattr(app_module, "_saved_runs", lambda: [{"run_label": run, "kind": "plan"}])
+    html = client.get("/run").text
+    assert f"<b>{DURATION_LABELS[DURATIONS[0]]}</b> · " in html, "최신 산출물에 회차 이름이 없다"
+    assert f"<b>{DURATION_LABELS[DURATIONS[1]]}</b> · " in html
+    assert '<span class="group-cont">군집 지도</span>' in html, "둘째 카드의 분류가 비었다"
+
+
 def test_지도_파일은_좁은_틀용_범례_스타일을_끼워_보낸다(client, monkeypatch, tmp_path):
     """폰 폭 지도에서 범례가 지도의 1/3을 덮었다(사용자, 1.26.406). 그린 파일을 고치면 지문이 바뀌어 모든 지도가
     '낡음'이 되므로 `/files`가 내보낼 때 끼운다. 디스크의 파일은 그대로이고, CSV는 손대지 않는다."""

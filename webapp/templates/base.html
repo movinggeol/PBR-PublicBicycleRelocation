@@ -1379,6 +1379,10 @@
     }
     [data-narrow] table.m-cards td[data-label=""] { display: block; }
     [data-narrow] table.m-cards td[data-label=""]::before { content: none; }
+    /* 분류 이름이 첫 행에만 붙는 표(index.html의 최신 산출물): 둘째 행부터의 이름은 표에서는
+       숨기고 카드에서만 보인다. 카드는 한 장씩 떨어져 있어 '분류' 옆이 비면 읽을 수 없다. */
+    table .group-cont { display: none; }
+    [data-narrow] table.m-cards .group-cont { display: inline; }
     /* 여러 링크가 든 칸은 링크를 `.row-links` 하나로 감싼다 (1.26.284 검토). 감싸지 않으면
        링크 다섯과 ' · ' 넷이 **각각 flex 항목**이 되어 항목마다 gap이 붙고, 한글 링크가
        min-content까지 줄어 '지/표'·'지/시/서'처럼 음절마다 세로로 쪼개졌다 — `/run` 저장된
@@ -1493,6 +1497,7 @@
         border-bottom: 1px solid var(--divider-soft); white-space: nowrap;
       }
       [data-narrow] table.m-cards td::before { content: none; }
+      [data-narrow] table.m-cards .group-cont { display: none; }
       [data-narrow] .data-grid { display: block; }
       .m-fold > summary { display: none !important; }
       /* 화면 전용 조작부는 종이에 필요 없다. orders.html에만 있던 규칙이라

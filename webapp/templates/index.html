@@ -215,9 +215,12 @@
           {% set gi = loop.index0 %}
           {% for e in group.entries %}
           <tr data-page-item="{{ gi }}">
-            <td class="muted" data-label="분류">{{ group.title if loop.first else "" }}</td>
+            {#- 표에서는 분류 이름을 첫 행에만 보이고, 카드로 눕히면(좁은 화면) 카드마다 보인다.
+                예전에는 둘째 카드부터 '분류' 머리글 옆이 비어 있었다(390px 실측, 2026-12-02 점검). #}
+            <td class="muted" data-label="분류">{% if loop.first %}{{ group.title }}{% else %}<span class="group-cont">{{ group.title }}</span>{% endif %}</td>
             <td class="wrap" data-label="">
-              {% if e.name.endswith(".html") %}
+              {%- if e.round_label %}<b>{{ e.round_label }}</b> · {% endif %}
+              {%- if e.name.endswith(".html") %}
                 <a href="/files/{{ e.relpath | urlencode }}" target="_blank">{{ e.name }}</a>
               {% else %}
                 <a href="/preview/{{ e.relpath | urlencode }}">{{ e.name }}</a>
