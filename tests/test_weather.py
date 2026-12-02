@@ -621,3 +621,61 @@ def test_잘못된_대상일은_400이_아니라_안내로_답한다(monkeypatch
     assert response.status_code == 200
     assert response.json()["available"] is False
     assert "YYYY-MM-DD" in response.json()["error"]
+
+
+# ------------- 예보 결측 표지(-99)와 기온 라벨 (2026-12-02) -------------
+
+def test_예보의_결측_표지는_결측으로_읽는다():
+    """기상청 예보는 값이 없는 칸에 -99를 채운다. 두 12시간 구간이 모두 -99면 화면에 *"-99℃"* ·
+    *"강수확률 -99%"* 가 찍혔다. 기온(`temp`)과 강수확률(`rain_prob`) 둘 다 결측(None)으로 읽는다."""
+    blocks = forecast_blocks(rain_prob=70, rain_type="0")
+    blocks["temp"] = [-99.0, -99.0]
+    blocks["rain_prob"] = [-99.0, -99.0]
+    described = weather_view.describe_forecast(blocks, date.today() + timedelta(days=1), None)
+    assert described["temp"] is None, "-99가 기온으로 남았다"
+    assert described["rain_prob"] is None, "-99가 강수확률로 남았다"
+    assert described["state"] == "unknown", "확률을 모르는데 '맑음 예상'이라 말한다"
+    assert described["available"] is True
+
+
+def test_한_구간만_결측이면_남은_구간의_값을_쓴다():
+    blocks = forecast_blocks(rain_prob=70, rain_type="0")
+    blocks["temp"] = [-99.0, 21.0]
+    blocks["rain_prob"] = [-99.0, 40.0]
+    described = weather_view.describe_forecast(blocks, date.today() + timedelta(days=1), None)
+    assert described["temp"] == 21.0 and described["rain_prob"] == 40.0
+    # 진짜 영하는 결측이 아니다. 기온은 -50 아래만 표지로 본다
+    blocks["temp"] = [-12.3, -15.0]
+    cold = weather_view.describe_forecast(blocks, date.today() + timedelta(days=1), None)
+    assert cold["temp"] == -12.3, "영하 기온이 결측으로 지워졌다(최고는 두 구간 중 높은 쪽)"
+    # 원본 표는 건드리지 않는다
+    assert blocks["temp"].tolist() == [-12.3, -15.0]
+
+
+def test_예보_API가_결측만_주어도_화면은_그_칸을_비운다(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from webapp.app import app
+
+    weather_view.reset_cache()
+    blocks = forecast_blocks(rain_prob=0, rain_type="0")
+    blocks["temp"] = [-99.0, -99.0]
+    blocks["rain_prob"] = [-99.0, -99.0]
+    monkeypatch.setattr(weather_view.weather, "fetch_forecast", lambda *a, **k: blocks)
+    body = TestClient(app).get("/api/forecast").json()
+    assert body["temp"] is None and body["rain_prob"] is None
+    assert "-99" not in str(body), body
+    weather_view.reset_cache()
+
+
+def test_예보_기온은_최고라고_적는다():
+    """두 12시간 구간 중 높은 쪽을 쓰는데 '24℃'만 적어 지금 기온으로 읽혔다. '최고'를 붙인다."""
+    html = (Path(__file__).resolve().parents[1] / "webapp" / "templates" / "index.html").read_text(encoding="utf-8")
+    assert 'out.push("최고\\u00a0" + f.temp.toFixed(0) + "℃")' in html, "라벨과 값 사이는 줄바꿈 없는 공백이다"
+    assert 'out.push(f.temp.toFixed(0) + "℃")' not in html, "라벨 없는 예보 기온이 남았다"
+    assert "#forecast { word-break: keep-all; }" in html, "예보 줄이 낱말 가운데서 꺾인다('최/고')"
+    # 지금 날씨(관측)는 그 시각 기온이라 라벨이 필요 없다
+    assert 'out.push(w.temp.toFixed(1) + "℃")' in html
+    blocks = forecast_blocks(temp=24.0)
+    assert weather_view.describe_forecast(blocks, date.today() + timedelta(days=1), None)["temp"] == 24.0, \
+        "화면 라벨이 말하는 '최고'(두 구간 중 높은 쪽)와 값이 다르다"

@@ -129,6 +129,35 @@
   /* 할 일·수량은 현장에서 제일 먼저 보는 값이라 키운다. */
   [data-narrow] .sheet td.pick, [data-narrow] .sheet td.drop { font-size: var(--fs-body); }
   [data-narrow] .sheet td[data-label="수량"] { font-size: var(--fs-body); font-weight: 600; }
+  /* 카드 한 장을 세 줄로 줄인다 (방문지 하나가 310px, 폰 한 화면에 두 곳도 안 들었다).
+       ① 머리 한 줄: `1번째 ………… 수거 6대`, 할 일과 수량을 한 덩어리로 합친다(수량은 할 일과 같은 색).
+       ② 대여소 이름 + 아래 줄에 `ST1365 [좌표|이름]`(ID와 복사 단추를 한 줄에).
+       ③ 흐린 한 줄: `싣고 남는 수 6대 · 이동 12.03 km · 누적 30분 48초`, 현장에서 덜 보는 값이라 작고 흐리게,
+          넘치면 줄이 바뀐다. 보이는 순서만 `order`로 바꾸고 DOM 순서(읽는 순서)는 그대로다.
+     표 구조를 건드리지 않고 CSS만 바꾼다. 데스크톱 · 인쇄는 이 규칙(`[data-narrow]`)에 안 걸린다. */
+  [data-narrow] .sheet table.sheet-table tr {
+    display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-xs);
+  }
+  [data-narrow] .sheet table.sheet-table td { padding: 0; }
+  [data-narrow] .sheet table.sheet-table td.seq { order: 1; flex: 1 1 auto; }
+  [data-narrow] .sheet table.sheet-table td[data-label="할 일"] { order: 2; flex: none; display: block; }
+  [data-narrow] .sheet table.sheet-table td[data-label="수량"] { order: 3; flex: none; display: block; }
+  [data-narrow] .sheet table.sheet-table td[data-label="할 일"]::before,
+  [data-narrow] .sheet table.sheet-table td[data-label="수량"]::before { content: none; }
+  [data-narrow] .sheet tr:has(td.pick) td[data-label="수량"] { color: var(--pick-ink); }
+  [data-narrow] .sheet tr:has(td.drop) td[data-label="수량"] { color: var(--drop-ink); }
+  [data-narrow] .sheet tr:has(td.back) td[data-label="수량"] { display: none; }   /* 차고지 복귀는 수량이 없다 */
+  [data-narrow] .sheet table.sheet-table td.station { order: 4; flex: 0 0 100%; padding: var(--sp-xs) 0 4px; }
+  [data-narrow] .sheet td.station .hint { display: inline-block; margin-right: var(--sp-xs); }
+  [data-narrow] .sheet td.station .copy-row { display: inline-flex; vertical-align: middle; margin-top: 0; }
+  [data-narrow] .sheet table.sheet-table td[data-label="싣고 남는 수"],
+  [data-narrow] .sheet table.sheet-table td[data-label="이동"],
+  [data-narrow] .sheet table.sheet-table td[data-label="누적"] {
+    flex: none; justify-content: flex-start; gap: 4px; font-size: var(--fs-fine); color: var(--ink-4);
+  }
+  [data-narrow] .sheet table.sheet-table td[data-label="싣고 남는 수"] { order: 5; }
+  [data-narrow] .sheet table.sheet-table td[data-label="이동"] { order: 6; }
+  [data-narrow] .sheet table.sheet-table td[data-label="누적"] { order: 7; }
   /* 2열 그리드는 폭이 넓을 때의 배치다. 카드로 누우면 한 줄에 하나씩. */
   [data-narrow] .sheet-head { gap: var(--sp-xs); }
   [data-narrow] .sheet-facts { font-size: var(--fs-fine); }

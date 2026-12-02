@@ -247,3 +247,70 @@ def test_관제_화면_좁은_폭의_누르는_면은_44px이다():
     # 딱지 점선이 테두리면 위 여백만큼 글자에서 떨어진다 — 글자 밑줄로 긋는다
     tip = "".join(b for _, sel, b in _rules(_styles(TEMPLATES / "base.html")) if sel == ".tip")
     assert "border-bottom" not in tip and "underline dotted" in tip
+
+
+def test_좁은_화면의_통계_타일은_2열이고_360px_아래에서는_1열이다():
+    """1열이면 홈의 타일 넷이 첫 화면(844px)을 넘었다. 2열은 열 폭이 190px 아래라 값 글자를 22px로 내리고
+    (`/collect`의 '2026-12-02'가 하이픈에서 꺾이지 않는 크기), 폭 360px 아래(400% 확대의 320px)에서는
+    2열로 두면 '1811.7km'가 낱말 중간에서 꺾여 1열로 둔다. 2열 규칙은 `min-width: 360px` 안에만 있다.
+    상단 `/kpi` 타일(논문 그림 4-5, 760px)은 `[data-narrow]` 밖이라 영향이 없다."""
+    rules = list(_rules(_styles(TEMPLATES / "base.html")))
+    tiles = [(wrap, body) for wrap, sel, body in rules if sel == "[data-narrow] .tiles"]
+    assert tiles, "좁은 화면의 타일 규칙이 없다"
+    wrap, body = tiles[0]
+    assert wrap == ("@media (min-width: 360px)",), f"2열 규칙이 360px 이상에만 걸려야 한다: {wrap}"
+    assert "repeat(2, minmax(0, 1fr))" in body, "2열 + minmax(0, 1fr)이 아니면 긴 값이 열을 밀어낸다"
+    assert "--fs-stat: 22px" in body
+    # 규칙은 `.tiles`(통계 타일 묶음)에만 걸린다. 다른 곳의 큰 글자 토큰은 그대로다
+    assert not any("--fs-stat" in b for _, sel, b in rules if sel == ":root")
+    assert any(sel == "[data-narrow] .tile .value" and "overflow-wrap: break-word" in b
+               for _, sel, b in rules), "긴 값을 접는 규칙이 없다"
+    # 기본(넓은 화면) 규칙은 그대로 자동 맞춤이다
+    base = next(b for w, sel, b in rules if sel == ".tiles" and not w)
+    assert "repeat(auto-fit, minmax(190px, 1fr))" in base
+
+
+def test_지시서의_복사_단추는_한_쌍으로_붙어_한_줄에_선다():
+    """대여소 칸 안쪽 폭이 88px뿐이라 '좌표'·'이름'이 세로로 쌓여 한 행이 118px(1400px 실측)이었다.
+    붙은 한 쌍(사이 선 하나, 바깥 모서리만 둥글다)으로 42 + 42px에 두고 줄은 바꾸지 않는다(누르면 '복사됨'으로 늘어도
+    쌓이지 않는다). 종이에는 필요 없다(`no-print`)."""
+    base = {sel: body for _, sel, body in _rules(_styles(TEMPLATES / "base.html"))}
+    row = base[".copy-row"]
+    assert "flex-wrap: nowrap" in row and "gap: 0" in row, row
+    assert "min-width: 42px" in base[".copy-btn"]
+    assert "margin-left: -1px" in base[".copy-row .copy-btn + .copy-btn"]
+    assert ".copy-row .copy-btn:has(+ .copy-btn)" in base, "앞 단추의 오른쪽 모서리를 펴는 규칙이 없다"
+    macro = (TEMPLATES / "orders.html").read_text(encoding="utf-8")
+    assert '<span class="copy-row no-print">' in macro, "복사 단추는 인쇄에서 빠져야 한다"
+
+
+def test_지시서_카드는_좁은_화면에서_세_줄이고_인쇄는_그대로다():
+    """방문지 하나가 310px이었다(폰 한 화면에 두 곳도 안 들었다). 카드 모드(`[data-narrow]`)에서만:
+    ① `1번째 ……… 수거 6대`(할 일 + 수량) ② 이름 + `ID [좌표|이름]` ③ 흐린 한 줄(싣고 남는 수 · 이동 · 누적).
+    표 구조(DOM 순서)는 그대로고 `order`로 보이는 순서만 바꾼다. 인쇄 규칙은 하나도 달라지지 않는다."""
+    rules = list(_rules(_styles(TEMPLATES / "orders.html")))
+    narrow = {sel: body for wrap, sel, body in rules if sel.startswith("[data-narrow] .sheet table.sheet-table")}
+    base = "[data-narrow] .sheet table.sheet-table"
+    assert "display: flex" in narrow[f"{base} tr"] and "flex-wrap: wrap" in narrow[f"{base} tr"]
+    orders = {"td.seq": 1, 'td[data-label="할 일"]': 2, 'td[data-label="수량"]': 3, "td.station": 4}
+    for cell, number in orders.items():
+        assert f"order: {number}" in narrow[f"{base} {cell}"], f"{cell}의 보이는 순서가 {number}번이 아니다"
+    assert "flex: 0 0 100%" in narrow[f"{base} td.station"], "이름 줄이 한 줄을 다 쓰지 않는다"
+    joined = "".join(f"{s}{{{b}}}" for s, b in narrow.items())
+    assert "--ink-4" in joined and "--fs-fine" in joined, "흐린 한 줄(작은 글자 · 흐린 색) 규칙이 없다"
+    for number, cell in ((5, "싣고 남는 수"), (6, "이동"), (7, "누적")):
+        assert f"order: {number}" in narrow[f'{base} td[data-label="{cell}"]']
+    # 새 규칙은 전부 `[data-narrow]`가 걸어 데스크톱 · 인쇄에 닿지 않는다
+    for wrap, sel, _ in rules:
+        for part in (p.strip() for p in sel.split(",")):
+            if ".sheet tr:has(" in part or "td.station .copy-row" in part:
+                assert part.startswith("[data-narrow]"), f"좁은 화면 전용이어야 한다: {part}"
+
+    # 인쇄 블록은 그대로다. 복사 단추를 한 쌍으로 붙인 것은 종이에 나오지 않는다(`no-print`)
+    printed = {sel: body for wrap, sel, body in rules if any("print" in w for w in wrap)}
+    assert set(printed) == {".global-nav, .flow-nav, .group-nav, footer.site, .no-print", "main", ".data-grid",
+                            ".sheet", ".sheet:last-of-type", "thead", "table", "a",
+                            ".sheet table.sheet-table th:nth-child(7)"}, sorted(printed)
+    assert "break-after: page" in printed[".sheet"] and "break-inside: avoid" in printed[".sheet"]
+    assert "width: 124px" in printed[".sheet table.sheet-table th:nth-child(7)"]
+    assert not any("copy" in sel or "data-narrow" in sel for sel in printed)

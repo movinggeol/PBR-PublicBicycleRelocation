@@ -1557,3 +1557,82 @@ def test_여러_링크가_든_칸은_한_덩어리로_감싸고_지도_링크는
     assert "/maps" not in hero, "지도 링크가 히어로 단추 줄에 남았다"
     heading = _between(html, "<h2 class=\"no-print\">차량별 지시서", "</h2>")
     assert f'href="/maps?run_label={quote(PLAN_NEW)}&duration={DURATIONS[0]}">이 회차 지도</a>' in heading
+
+
+# ── /run '저장된 실행': 종류 칩과 수집 행의 링크 ──────────────────────────
+
+def _saved_section(client, query: str = "") -> str:
+    return _between(client.get("/run" + query).text, 'id="saved-runs"', "<h2>실행 이력</h2>")
+
+
+def _saved_labels(section: str) -> list:
+    return re.findall(r'<td data-label=""><b>([^<]+)</b></td>', section)
+
+
+def test_저장된_실행은_종류_칩으로_거른다(runs_client):
+    """1쪽이 전부 도로 수집(`roadprobe-*`)이었다(191건 중 74건). 종류 칩으로 거른다.
+
+    기본은 전체이고, 칩은 개수를 보이며, 이름은 행 안의 종류 상자와 같은 `kind_labels`다.
+    모르는 종류 값(손으로 친 주소)은 빈 표가 아니라 전체로 본다.
+    """
+    section = _saved_section(runs_client)
+    chips = re.findall(r'<a href="(/run[^"]*)"\s*(aria-current="true")?>([^<]+) <span class="count">(\d+)</span></a>',
+                       section)
+    assert [(c[2], int(c[3])) for c in chips] == [
+        ("전체", 5), ("운영 계획", 2), ("실험", 2), ("수집", 1)], chips
+    assert [bool(c[1]) for c in chips] == [True, False, False, False], "기본은 전체여야 한다"
+    assert chips[2][0] == "/run?kind=experiment#saved-runs"
+    assert len(_saved_labels(section)) == 5
+
+    probe = _saved_section(runs_client, "?kind=probe")
+    assert _saved_labels(probe) == [PROBE]
+    assert re.search(r'aria-current="true">수집 <span class="count">1</span>', probe)
+    assert set(_saved_labels(_saved_section(runs_client, "?kind=plan"))) == {PLAN_NEW, PLAN_OLD}
+    assert set(_saved_labels(_saved_section(runs_client, "?kind=experiment"))) == {MIXED, SWEEP}
+
+    assert len(_saved_labels(_saved_section(runs_client, "?kind=없는종류"))) == 5, \
+        "모르는 종류는 전체로 본다"
+    assert "미정" not in section, "어느 종류도 아닌 행이 없으면 미정 칩은 내지 않는다"
+
+
+def test_종류_칩의_개수와_미정_칩():
+    """`미정`은 어느 종류도 아닌 행이 있을 때만 칩이 선다. 거르는 값은 전체가 빈 문자열이다."""
+    from webapp.app import saved_run_kinds
+
+    runs = [{"run_label": "a", "kind": "plan"}, {"run_label": "b", "kind": None},
+            {"run_label": "c", "kind": "probe"}, {"run_label": "d", "kind": "새종류"}]
+    chips, rows = saved_run_kinds(runs, "unknown")
+    assert [(c["value"], c["label"], c["count"]) for c in chips] == [
+        ("", "전체", 4), ("plan", "운영 계획", 1), ("experiment", "실험", 0),
+        ("probe", "수집", 1), ("unknown", "미정", 2)]
+    assert [r["run_label"] for r in rows] == ["b", "d"]
+    assert [c["value"] for c in chips if c["current"]] == ["unknown"]
+
+    chips, rows = saved_run_kinds(runs, "experiment")        # 개수 0인 종류는 칩이 서고 표는 빈다
+    assert rows == [] and [c["value"] for c in chips if c["current"]] == ["experiment"]
+    chips, rows = saved_run_kinds(runs, "없는값")
+    assert len(rows) == 4 and [c["value"] for c in chips if c["current"]] == [""], "모르는 값은 전체"
+
+
+def test_수집_행은_빈_화면으로_가는_링크를_걷고_JSON만_남긴다(runs_client):
+    """수집 실행(`roadprobe-*`)에는 지표 · 지시서 · 지도 · 파일이 없다. 눌러 보면 빈 화면이었다.
+    다른 JSON(`/api/stations`)도 수집 실행에는 404라, 실행 자신의 기록(`/api/pipeline-runs`)만 남긴다."""
+    section = _saved_section(runs_client)
+    probe_row = _between(section, f"<b>{PROBE}</b>", "</tr>")
+    q = quote(PROBE)
+    for page in ("/kpi", "/orders", "/maps", "/data", "/api/stations"):
+        assert f'href="{page}?run_label=' not in probe_row, f"수집 행에 빈 화면 링크 {page}가 남았다"
+    assert f'href="/api/pipeline-runs?run_label={q}"' in probe_row
+
+    plan_row = _between(section, f"<b>{PLAN_NEW}</b>", "</tr>")
+    for page in ("/kpi", "/orders", "/maps", "/data"):
+        assert f'href="{page}?run_label={quote(PLAN_NEW)}"' in plan_row, f"계획 행의 {page} 링크가 사라졌다"
+
+
+def test_실행_이력_API는_이름으로_한_실행만_고를_수_있다(runs_client):
+    only = runs_client.get("/api/pipeline-runs", params={"run_label": PROBE}).json()
+    assert only["count"] == 1 and only["rows"][0]["run_label"] == PROBE
+    assert only["rows"][0]["kind"] == "probe"
+    assert runs_client.get("/api/pipeline-runs", params={"run_label": "없는실행"}).json() == {
+        "count": 0, "rows": []}
+    assert runs_client.get("/api/pipeline-runs").json()["count"] == 5, "이름이 없으면 전부"

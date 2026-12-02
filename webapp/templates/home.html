@@ -74,19 +74,19 @@
   <div class="tiles">
     <div class="tile">
       <p class="label"><span class="tip" data-tip="자전거가 없어 빌리지 못한 시간입니다(대여소·일 평균). 낮을수록 좋습니다.">결품 시간</span></p>
-      <p class="value">{% if last.stockout_after is not none %}{{ last.stockout_after }}<span class="unit">h</span>{% else %}-{% endif %}</p>
+      <p class="value">{% if last.stockout_after is not none %}{{ last.stockout_after }}<span class="unit">시간</span>{% else %}-{% endif %}</p>
       {# 비율은 `/kpi` 결품 타일과 같은 함수(`kpi_view.stockout_cut_pct`)이고, 부호에 따라 말을 바꾼다 —
          예전에는 결품이 늘어도 '-3.0% 감소'로 찍혔다(1.26.284). #}
-      <p class="sub muted">{% if last.stockout_before is not none %}재배치 전 {{ last.stockout_before }}h{% if last.cut_pct is not none %} · <b>{% if last.cut_pct > 0 %}{{ last.cut_pct }}% 감소{% elif last.cut_pct < 0 %}{{ -last.cut_pct }}% 증가{% else %}변화 없음{% endif %}</b>{% endif %}{% else %}재배치 전 값이 없습니다{% endif %}</p>
+      <p class="sub muted">{% if last.stockout_before is not none %}재배치 전 {{ last.stockout_before }}시간{% if last.cut_pct is not none %} · <b>{% if last.cut_pct > 0 %}{{ last.cut_pct }}% 감소{% elif last.cut_pct < 0 %}{{ -last.cut_pct }}% 증가{% else %}변화 없음{% endif %}</b>{% endif %}{% else %}재배치 전 값이 없습니다{% endif %}</p>
     </div>
     <div class="tile">
       <p class="label"><span class="tip" data-tip="계획이 옮기기로 한 자전거 총 대수입니다.">옮긴 대수</span></p>
-      <p class="value">{{ last.bikes }}<span class="unit">대</span></p>
+      <p class="value">{{ last.bikes | num }}<span class="unit">대</span></p>
       <p class="sub muted">{% if last.vehicles is not none %}회차당 최대 {{ last.vehicles }}대 출동 (회차 {{ last.durations }}개){% else %}회차 {{ last.durations }}개 · 출동 대수 기록 없음{% endif %}</p>
     </div>
     <div class="tile">
       <p class="label"><span class="tip" data-tip="차고지 복귀까지 포함한 총 이동거리입니다.">총 이동</span></p>
-      <p class="value">{{ last.distance_km }}<span class="unit">km</span></p>
+      <p class="value">{{ last.distance_km | num }}<span class="unit">km</span></p>
     </div>
     <div class="tile">
       <p class="label"><span class="tip" data-tip="가장 오래 걸린 차량의 소요시간입니다. 목표를 넘기면 효과가 줄어듭니다.">최장 소요</span></p>

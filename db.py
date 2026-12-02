@@ -29,7 +29,7 @@ from typing import Dict, Iterator, Optional, Sequence, Tuple
 
 import pandas as pd
 
-from project_config import (DATA_ROOT, FLEET_SIZE, holiday_mask,
+from project_config import (DATA_ROOT, DURATIONS, FLEET_SIZE, holiday_mask,
                             period_label, vehicle_ids)
 
 # 기본 DB 위치. 환경변수 PBR_DB_PATH로 바꿀 수 있다
@@ -1556,19 +1556,34 @@ def assignment_history(conn: sqlite3.Connection, vehicle_id: Optional[str] = Non
     잘린 나머지는 **닿을 길이 없었다.** 상한을 올리는 것은 미루기일 뿐이다
     (실측: 실행 1건이 평균 17.2행이라 200은 12회 실행분이다, 1.26.116).
 
-    ⚠️ **정렬은 `run_label` 사전순이다.** `created_at`이 아니다 — 이 저장소는
-    `list_runs()`부터 같은 규약을 쓰므로 여기만 바꾸면 화면끼리 순서가 갈린다.
-    다만 사전순이라 `obs-cmp-*`가 `2026-*`보다 앞에 온다는 것은 알고 있어야
-    한다(쪽 나눔은 전부를 훑으므로 빠지는 행은 없다).
+    ⚠️ **정렬은 '계획 먼저 · 최신순'이다**(`webapp/store.py`의 `plan_runs()` ·
+    `plan_targets()`와 같은 규칙). `runs`를 붙여 종류(계획이 먼저), 그 안에서
+    `runs.created_at` 내림차순, 같은 시각이면 `run_label` 사전 역순으로 세우고,
+    한 실행 안에서는 회차(`DURATIONS`의 하루 순서), 차량 순이다.
+    예전에는 `run_label` 사전 역순이라 `sweep-21` · `obs-cmp-*` 같은 영문 라벨의
+    실험이 `2026-*` 날짜 라벨보다 앞에 와서 `/vehicles`의 첫 쪽이 전부 실험이었다
+    (실측). `runs`에 없는 옛 라벨은 시각을 모르니 가장 오래된 것으로 치고(`''`),
+    종류가 비어 있으면 라벨로 짐작한다(`classify_run_label` 하나만 쓴다).
+    쪽 나눔은 같은 순서 위에서 하므로 쪽이 겹치거나 빠지는 행은 없다.
     """
     where, params = _assignment_filter(vehicle_id, run_label)
+    # 종류 짐작 규칙을 SQL에 다시 적지 않는다(두 곳이 갈린다). 파이썬 함수를 등록해 쓴다.
+    conn.create_function("classify_run_label", 1, classify_run_label, deterministic=True)
+    cases = " ".join(f"WHEN ? THEN {i}" for i in range(len(DURATIONS)))
+    params = params + list(DURATIONS)
     window = ""
     if limit is not None:
         window = " LIMIT ? OFFSET ?"
         params = params + [int(limit), int(offset)]
     return pd.read_sql(
-        f"SELECT * FROM vehicle_assignment {where}"
-        " ORDER BY run_label DESC, duration ASC, vehicle_id ASC" + window,
+        # 거르기(`where`)를 안쪽에서 먼저 해서 `run_label`이 `runs`와 겹치는 모호함이 없다.
+        f"SELECT a.* FROM (SELECT * FROM vehicle_assignment {where}) AS a"
+        "  LEFT JOIN runs r ON r.run_label = a.run_label"
+        " ORDER BY CASE COALESCE(r.kind, classify_run_label(a.run_label))"
+        "               WHEN 'plan' THEN 0 ELSE 1 END,"
+        "          COALESCE(r.created_at, '') DESC, a.run_label DESC,"
+        f"          CASE a.duration {cases} ELSE {len(DURATIONS)} END,"
+        "          a.duration ASC, a.vehicle_id ASC" + window,
         conn, params=params)
 
 

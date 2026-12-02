@@ -38,7 +38,7 @@ import numpy as np
 import pandas as pd
 
 from project_config import (
-    REBAL_MIN_QTY, STOCK_TICK_MINUTES, TICKS_PER_HOUR, TOP_STATION_LIMIT,
+    DURATION_LABELS, REBAL_MIN_QTY, STOCK_TICK_MINUTES, TICKS_PER_HOUR, TOP_STATION_LIMIT,
     duration_at, holiday_mask,
 )
 from webapp import store
@@ -96,7 +96,7 @@ def context(hours: int = 1, *, now: Optional[datetime] = None) -> dict:
     hours = hours if hours in HORIZONS else HORIZONS[0]
     now = pd.Timestamp(now or datetime.now())
     ctx = {"hours": hours, "horizons": HORIZONS, "limit": TOP_STATION_LIMIT, "threshold": REBAL_MIN_QTY,
-           "validated": VALIDATED_TOP50[hours], "error": None, "stale": None,
+           "validated": VALIDATED_TOP50[hours], "error": None, "plan_missing": False, "stale": None,
            "pick": [], "drop": [], "pick_total": 0, "drop_total": 0}
     last, stock = store.latest_stock_tick()
     if last is None or stock.empty:
@@ -116,10 +116,13 @@ def context(hours: int = 1, *, now: Optional[datetime] = None) -> dict:
     start_day = tau.normalize() - pd.Timedelta(days=1) if duration == "_20_05" and tau.hour < 5 else tau.normalize()
     holiday = bool(np.asarray(holiday_mask(pd.Series([start_day])), dtype=bool)[0])
     target, label, period = store.latest_plan_targets("holiday" if holiday else "weekday", duration)
+    # 회차는 코드(`_00_05`)가 아니라 이름(`DURATION_LABELS`)으로 말한다. 화면 문구에 코드가 비쳤다.
     ctx.update({"tau": tau.strftime("%m-%d %H:%M"), "duration": duration,
+                "duration_label": DURATION_LABELS.get(duration, duration),
                 "day_type": "휴일" if holiday else "평일", "plan_label": label, "period": period})
     if target is None:
-        ctx["error"] = f"{ctx['day_type']} {duration} 회차의 계획이 아직 없어 목표 재고를 모릅니다."
+        ctx["error"] = f"{ctx['day_type']} {ctx['duration_label']} 회차의 계획이 아직 없어 목표 재고를 모릅니다."
+        ctx["plan_missing"] = True      # 화면이 계획을 세우러 가는 길(/run)을 붙인다
         return ctx
     mu = _hourly_mu(period, holiday)
     names = store.stock_station_names()

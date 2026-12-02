@@ -492,3 +492,46 @@ def test_demand_satisfaction의_평균_개선률_출력은_그대로다(step4, c
     assert "평균 개선률(improvement_rate) : 100.0%" in 출력
     assert "   - Pick 대상 대여소 평균 개선률: 100.0%" in 출력
     assert "   - Drop 대상 대여소 평균 개선률: 100.0%" in 출력
+
+
+# ── /kpi 추세 카드 격자: 마지막 줄에 한 장만 남지 않는다 ───────────────────
+
+@pytest.mark.parametrize("count, columns", [
+    (0, 1), (1, 1), (2, 2), (3, 3), (4, 4),
+    (5, 3),       # 4 + 1이던 자리, 3 + 2
+    (6, 4), (7, 4),
+    (9, 3),       # 4 + 4 + 1을 피한다
+])
+def test_추세_카드의_열_수는_마지막_줄에_한_장만_남기지_않는다(count, columns):
+    """추세 카드는 다섯 장인데 넓은 화면(1400px 이상)에서 네 열이라 한 장이 혼자 남았다."""
+    from webapp import kpi_view
+
+    chosen = kpi_view.grid_columns(count)
+    assert chosen == columns, (count, chosen)
+    if count > 1:
+        assert count % chosen != 1, "마지막 줄에 한 장만 남는다"
+
+
+def test_kpi_화면은_추세_카드_수에_맞춘_열_수를_격자에_싣는다(monkeypatch):
+    """화면의 `--viz-cols`가 라우트가 센 카드 수(`kpi_view.grid_columns`)와 같다. 열 수를 CSS에 박지 않는다."""
+    import re
+    from webapp import kpi_view, store
+
+    def row(i):
+        values = {field: 1.0 for field in db.KPI_FIELDS}          # 화면이 읽는 열은 전부 채운다
+        values.update(stations=200, clusters=15, vehicles_used=14, bikes_moved=250,
+                      avg_improvement_rate=0.7, total_distance_km=400.0, max_cluster_minutes=110.0,
+                      time_budget_minutes=120.0, time_budget_met=0.9, improvement_per_km=1.3,
+                      stockout_hours_before=1.7, stockout_hours_after=0.5 + i / 10,
+                      saturation_hours_after=0.2 + i / 10)
+        return {"run_label": f"2026-0{i}-01 09", "duration": "_05_10",
+                "computed_at": f"2026-0{i}-01 09:30", **values}
+
+    rows = pd.DataFrame([row(i) for i in range(1, 5)])
+    monkeypatch.setattr(store, "kpi", lambda *a, **k: rows)
+    html = TestClient(app).get("/kpi").text
+    grid = re.search(r'<div class="viz-grid2 viz-cols" style="--viz-cols: (\d)">(.*?)</div>\s*{?', html, re.S)
+    assert grid, "추세 격자에 열 수가 안 실렸다"
+    cards = html.split('class="viz-grid2 viz-cols"', 1)[1].split('<h2', 1)[0].count('class="card viz-card"')
+    assert cards == 5, f"시험 자료가 추세 다섯 장을 못 만든다: {cards}장"
+    assert int(grid.group(1)) == kpi_view.grid_columns(cards) == 3

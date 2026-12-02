@@ -7,6 +7,14 @@
    자리가 매번 위로 튀고, 소리로 듣는 사람에겐 문서를 처음부터 다시 읽는
    일이었다. 스크립트가 못 도는 환경에만 옛 방식을 남긴다. #}
 {% if job.is_running %}<noscript><meta http-equiv="refresh" content="3"></noscript>{% endif %}
+<style>
+  /* 실패 경고 안의 원인 줄은 한 줄이 한 칸이고, 긴 줄은 접는다(낱말 단위, 모자라면 아무 데서나). */
+  .cause-lines { display: grid; gap: 4px; margin-top: var(--sp-xs); }
+  .cause-lines code {
+    display: block; white-space: pre-wrap; overflow-wrap: anywhere;
+    background: var(--surface); padding: 4px 8px;
+  }
+</style>
 {% endblock %}
 
 {% block content %}
@@ -81,8 +89,13 @@
   {% endif %}
 </div>
 {% elif job.status == "failed" %}
-<div class="alert bad"><span><b>실패했습니다.</b> 아래 단계 표에서 붉게 표시된 곳을 찾고,
-  로그의 마지막 부분에서 원인을 확인하세요.</span></div>
+{# 원인 줄을 경고 안에 직접 보인다. 예전에는 '로그의 마지막 부분에서 확인하세요'라고만 해서
+   `ConnectTimeout` 같은 한 줄을 찾으려고 로그 맨 아래까지 내려가야 했다(`failure_cause_lines`).
+   뽑지 못한 로그(옛 작업 · 형식이 다른 로그)는 예전 안내 그대로다. #}
+<div class="alert bad"><span><b>실패했습니다.</b> 아래 단계 표에서 붉게 표시된 곳을 찾으세요.
+  {%- if failure_lines %} 로그 마지막의 오류 줄입니다.
+  <span class="cause-lines">{% for line in failure_lines %}<code>{{ line }}</code>{% endfor %}</span>
+  {%- else %} 로그의 마지막 부분에서 원인을 확인하세요.{% endif %}</span></div>
 {% elif job.status == "cancelled" %}
 <div class="alert"><span>사용자가 중단했습니다. 진행 중이던 단계의 산출물은 불완전할 수 있습니다.</span></div>
 {% elif job.status == "interrupted" %}

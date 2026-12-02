@@ -273,9 +273,31 @@ def _forecast_note(state: str) -> str:
     return "평소대로 계획을 내보내면 됩니다."
 
 
+def _clean_blocks(blocks: pd.DataFrame) -> pd.DataFrame:
+    """예보 구간의 **결측 표지(-99 계열)를 결측(NaN)으로** 바꾼다. 원본 표는 건드리지 않는다.
+
+    기상청 예보는 값이 없는 칸에 -99를 채워 보낸다. `fetch_forecast`는 `to_numeric`만 하므로 -99가 그대로
+    숫자로 남고, 두 12시간 구간이 모두 -99면 `max()`가 -99를 골라 화면에 *"-99℃"* 와 *"강수확률 -99%"* 가 찍혔다.
+    기온은 실제로 영하로 내려가므로 `weather.API_MISSING_TEMP`(-50) 아래만, 확률은 음수가 될 수 없으므로 0 아래를
+    결측으로 본다. 결측이면 `describe_forecast`가 None을 내고 화면은 그 칸을 적지 않는다(같은 줄의 다른 결측과 같다).
+    """
+    if blocks.empty:
+        return blocks
+    cleaned = blocks.copy()
+    if "temp" in cleaned:
+        cleaned["temp"] = cleaned["temp"].where(cleaned["temp"] >= weather.API_MISSING_TEMP)
+    if "rain_prob" in cleaned:
+        cleaned["rain_prob"] = cleaned["rain_prob"].where(cleaned["rain_prob"] >= 0)
+    return cleaned
+
+
 def describe_forecast(blocks: pd.DataFrame, target: date,
                       grid: Optional[dict]) -> dict:
-    """예보를 화면이 쓸 모양으로 옮긴다(순수 계산 — API를 부르지 않는다)."""
+    """예보를 화면이 쓸 모양으로 옮긴다(순수 계산, API를 부르지 않는다).
+
+    `temp`는 **하루 두 구간 중 높은 쪽(최고)** 이다. 화면이 '최고'라고 적는다. 결측 표지(-99)는 결측으로 읽는다
+    (`_clean_blocks`)."""
+    blocks = _clean_blocks(blocks)
     today = date.today()
     when = {0: "오늘", 1: "내일", 2: "모레"}.get((target - today).days,
                                                 target.strftime("%m월 %d일"))
@@ -326,7 +348,7 @@ def forecast(target: Optional[date] = None, force: bool = False) -> dict:
         return _FORECAST_CACHE["data"]
 
     try:
-        blocks = _blocks_for(weather.fetch_forecast(), target)
+        blocks = _clean_blocks(_blocks_for(weather.fetch_forecast(), target))
     except weather.WeatherError as err:
         blocks, described = pd.DataFrame(), {"available": False, "raining": False,
                                              "error": str(err)}

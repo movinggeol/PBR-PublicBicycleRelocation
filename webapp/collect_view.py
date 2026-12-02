@@ -161,7 +161,9 @@ def context(readonly: bool = False) -> dict:
 
     return {
         "window": window, "interval": interval, "source": source,
-        "rows": rows,
+        # **최신 날짜가 앞이다.** 수집기 표는 오래된 날부터라 오늘이 마지막 쪽(10행씩)에 있었다.
+        # 위의 `span`(처음 ~ 마지막)·`last_seen`·`snapshot`은 수집기 순서로 이미 셌다.
+        "rows": rows[::-1],
         "total_ticks": int(table["틱"].sum()),
         # 🔴 **지금 창**의 기대 틱이다 (1.26.271). 예전에는 표의 첫 행(가장 오래된
         # 날)을 집어, 머리말은 "00:00-23:50 · 10분"(144틱)이라 말하면서 타일은

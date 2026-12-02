@@ -90,8 +90,8 @@
     <tr>
       <td data-label=""><b>{{ v.vehicle_id }}</b></td>
       <td class="num" data-label="출동">{{ v.rounds }}회</td>
-      <td class="num" data-label="옮긴 대수">{{ v.bikes }}</td>
-      <td class="num muted" data-label="누적 거리">{{ v.distance_km }} km</td>
+      <td class="num" data-label="옮긴 대수">{{ v.bikes | num }}</td>
+      <td class="num muted" data-label="누적 거리">{{ v.distance_km | num }} km</td>
       <td class="num muted" data-label="누적 시간" data-sort="{{ v.minutes if v.minutes is not none else '' }}">{{ v.minutes | dur }}</td>
       {# 기록에 실제로 있는 한 배정이다(`store.vehicle_workload`, 1.26.283) — 예전에는
          실행·회차를 따로 사전순 MAX로 붙여 21대 모두 없는 조합 `sweep-21 _20_05`였다.
@@ -115,12 +115,12 @@
 {# `id`는 사람이 붙인다 — 누적 표의 '이력'과 /kpi 표의 ⚠가 여기로 온다(1.26.284). 차례
    스크립트의 `sec-N`은 절 수에 따라 번호가 밀려 앵커로 못 쓴다. #}
 <h2 id="assignments">회차별 배정 이력
-  {% if assignments_total %}<span class="hint">{{ assignments_total }}건</span>{% endif %}</h2>
+  {% if assignments_total %}<span class="hint">{{ assignments_total | num }}건</span>{% endif %}</h2>
 
 {% if runs %}
 {# 계획 먼저·최신순, 실험은 다음 줄, 좁은 화면에서는 접는다 — /kpi와 같은 매크로(1.26.283).
-   ⚠️ 칩은 시각순이지만 아래 표는 `db.assignment_history`가 SQL에서 라벨 사전순으로
-   쪽을 끊으므로 여기서는 못 바꾼다(db.py는 이 판의 범위 밖 — 버전관리 1.26.283).
+   아래 표도 같은 순서다: `db.assignment_history`가 SQL에서 `runs`를 붙여 계획 먼저 ·
+   최신순으로 쪽을 끊는다(예전에는 라벨 사전순이라 첫 쪽이 `sweep-*` 실험이었다).
    차량 하나를 보던 중이면 실행을 바꿔도 그 차량을 이어 간다(`keep`, 1.26.284). #}
 {% from "_run_picker.html" import run_picker %}
 {{ run_picker(runs, selected_run, "/vehicles", keep_vehicle) }}
@@ -144,7 +144,7 @@
       <th scope="col" class="num"><span class="tip" data-tip="이 차량이 맡은 대여소 덩어리의 번호입니다.">군집</span></th>
       <th scope="col" class="num">대여소</th><th scope="col" class="num">옮긴 대수</th>
       <th scope="col" class="num">거리</th>
-      <th scope="col" class="num"><span class="tip" data-tip="이동과 수거·배송에 쓴 시간입니다. 자체 목표를 넘으면 붉게 표시됩니다.">작업 시간</span></th>
+      <th scope="col" class="num"><span class="tip" data-tip="이동과 수거·배송 시간. 목표 초과는 ⚠">작업 시간</span></th>
     </tr></thead>
     <tbody>
     {% for a in assignments %}
@@ -162,9 +162,9 @@
          같은 값(차량 ID)이다. #}
       <td data-label="차량"><a href="/orders?run_label={{ a.run_label | urlencode }}{% if a.duration %}&duration={{ a.duration | urlencode }}{% endif %}&vehicle={{ a.vehicle_id | urlencode }}" title="이 차량의 이 회차 작업지시서"><b>{{ a.vehicle_id }}</b></a></td>
       <td class="num muted" data-label="군집">{{ a.cluster }}</td>
-      <td class="num" data-label="대여소">{{ a.stations }}</td>
-      <td class="num" data-label="옮긴 대수">{{ a.bikes }}</td>
-      <td class="num muted" data-label="거리">{{ a.distance_km }} km</td>
+      <td class="num" data-label="대여소">{{ a.stations | num }}</td>
+      <td class="num" data-label="옮긴 대수">{{ a.bikes | num }}</td>
+      <td class="num muted" data-label="거리">{{ a.distance_km | num }} km</td>
       <td data-label="작업 시간" class="num{% if over %} over{% else %} muted{% endif %}" data-sort="{{ a.minutes if a.minutes is not none else '' }}">
         {{ a.minutes | dur }}{% if over %} ⚠{% endif %}
       </td>
@@ -190,7 +190,7 @@
     <a class="btn ghost sm" href="{{ base }}page={{ page - 1 }}" rel="prev">← 이전</a>
     {% endif %}
     <span class="hint">{{ page }} / {{ pages }} 쪽
-      (전체 {{ assignments_total }}건 중
+      (전체 {{ assignments_total | num }}건 중
       {{ (page - 1) * per_page + 1 }}–{{ (page - 1) * per_page + assignments | length }}번째)</span>
     {% if page < pages %}
     <a class="btn ghost sm" href="{{ base }}page={{ page + 1 }}" rel="next">다음 →</a>

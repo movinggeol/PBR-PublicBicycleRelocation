@@ -44,8 +44,8 @@
 <div class="tiles">
   <div class="tile">
     <p class="label"><span class="tip" data-tip="한 틱은 한 번의 수집입니다.">쌓인 관측</span></p>
-    <p class="value">{{ "{:,}".format(total_ticks) }}<span class="unit">틱</span></p>
-    <p class="sub muted">{{ days }}일 · 대여소 {{ "{:,}".format(stations) }}곳</p>
+    <p class="value">{{ total_ticks | num }}<span class="unit">틱</span></p>
+    <p class="sub muted">{{ days }}일 · 대여소 {{ stations | num }}곳</p>
   </div>
   <div class="tile">
     <p class="label"><span class="tip" data-tip="마지막으로 재고를 받은 날입니다.">마지막 관측</span></p>

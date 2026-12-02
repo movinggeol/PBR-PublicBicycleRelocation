@@ -1,6 +1,5 @@
 """`python -m webapp` 실행 진입점."""
 import argparse
-import os
 import socket
 import sys
 
@@ -30,6 +29,18 @@ def check_dependencies() -> None:
         raise SystemExit(1)
 
 
+def read_port() -> int:
+    """`PBR_PORT`(기본 8000)를 읽는다. 잘못된 값이면 **변수 이름을 밝힌** `ValueError`다.
+
+    예전에는 환경변수를 날것으로 `int()`에 넣어 `PBR_PORT=abc`면 *"invalid literal for int() with
+    base 10: 'abc'"* 로 죽었고, 어느 환경변수가 틀렸는지 문구에 없었다. 다른 숫자 환경변수와 같은
+    `project_config.env_int`를 쓴다. 의존성 확인(`check_dependencies`) **뒤에** 불러온다. 그 전에 가져오면
+    `python-dotenv`가 없을 때 친절한 안내 대신 ImportError가 먼저 난다.
+    """
+    from project_config import env_int
+    return env_int("PBR_PORT", 8000)
+
+
 def _lan_ip() -> str | None:
     """같은 와이파이에서 이 PC로 접속할 주소를 알려준다.
 
@@ -50,7 +61,11 @@ if __name__ == "__main__":
                             description="웹 대시보드를 0.0.0.0:8000에 띄운다(같은 와이파이에서도 열린다). "
                                         "PBR_PORT로 포트를, PBR_READONLY=1로 열람 전용을 고른다.").parse_args()
     check_dependencies()
-    port = int(os.environ.get("PBR_PORT", "8000"))
+    try:
+        port = read_port()
+    except ValueError as err:               # 변수 이름이 든 문구, 트레이스백 없이 한 줄로
+        print(f"[오류] {err}", file=sys.stderr)
+        raise SystemExit(1)
     lan_ip = _lan_ip()
     if lan_ip:
         print(f"같은 와이파이 기기에서: http://{lan_ip}:{port}"

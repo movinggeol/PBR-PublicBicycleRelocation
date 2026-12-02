@@ -282,3 +282,46 @@ def test_순수요_옛_정의_스위치는_오타를_받지_않는다():
     assert done.returncode != 0 and "PBR_LEGACY_NET_DEMAND" in done.stderr
     assert flag("1").stdout.strip() == "True"
     assert flag("").stdout.strip() == "False" and flag("0").stdout.strip() == "False"
+
+
+# ── 웹 서버 포트(`PBR_PORT`)도 같은 규약이다 (2026-12-02) ────────────────────
+
+def test_웹_서버_포트는_env_int로_읽는다(monkeypatch):
+    """`webapp/__main__.py`만 `int(os.environ.get("PBR_PORT", "8000"))`로 날것 파싱했다.
+    `PBR_PORT=abc`면 변수 이름 없는 *"invalid literal for int()"* 로 죽었다."""
+    from webapp import __main__ as entry
+
+    monkeypatch.delenv("PBR_PORT", raising=False)
+    assert entry.read_port() == 8000
+    monkeypatch.setenv("PBR_PORT", " 8012 ")
+    assert entry.read_port() == 8012
+    for bad in ("abc", "80.5", ""):
+        monkeypatch.setenv("PBR_PORT", bad)
+        with pytest.raises(ValueError) as err:
+            entry.read_port()
+        assert "PBR_PORT" in str(err.value), f"어느 변수 탓인지 문구에 없다: {err.value}"
+
+
+def test_잘못된_포트로_띄우면_변수_이름을_한_줄로_알리고_멈춘다():
+    """진짜 진입점(`python -m webapp`)으로 확인한다. 서버를 띄우기 전에 멈추고(종료 코드 1),
+    트레이스백 없이 변수 이름이 든 안내만 낸다."""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    done = subprocess.run([sys.executable, "-m", "webapp"], cwd=root, capture_output=True, text=True,
+                          encoding="utf-8", timeout=60, env={**os.environ, "PBR_PORT": "abc",
+                                                             "PYTHONIOENCODING": "utf-8"})
+    assert done.returncode == 1, (done.returncode, done.stderr[-300:])
+    assert "PBR_PORT" in done.stderr and "Traceback" not in done.stderr, done.stderr[-300:]
+    assert "같은 와이파이" not in done.stdout, "서버를 띄우려 했다"
+
+
+def test_웹_진입점에_날것_정수_파싱이_남지_않는다():
+    from pathlib import Path
+
+    source = (Path(__file__).resolve().parents[1] / "webapp" / "__main__.py").read_text(encoding="utf-8")
+    assert 'int(os.environ.get("PBR_PORT"' not in source and "int(os.getenv(" not in source
+    assert 'env_int("PBR_PORT", 8000)' in source

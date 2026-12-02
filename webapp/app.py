@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import numbers
 import os
 import re
 import sys
@@ -314,6 +315,40 @@ templates.env.filters["dur"] = format_minutes
 templates.env.filters["secs"] = format_seconds
 templates.env.filters["est"] = format_estimate
 
+
+def format_number(value, digits: Optional[int] = None) -> str:
+    """수 → 천 단위 구분 글: `1906` → '1,906', `3475.29` → '3,475.29'. 값이 없거나 수가 아니면 '-'.
+
+    `/collect`(`8,115틱`)에만 천 단위 구분이 있고 홈 `1811.7 km` · `/vehicles` `3475.29 km` · `1906`에는
+    없어 같은 앱 안에서 큰 수의 모양이 갈렸다. 읽을 때 쓰는 글만 바꾼다. 값(비교 · 정렬 · CSV · DB)은
+    그대로이고, 정렬 스크립트는 쉼표를 걷고 읽는다(`asNumber`).
+
+    `digits`를 주면 그 자리까지 고정한다(`3475.2` → digits=2 → '3,475.20'). 안 주면 값이 가진 자리 그대로다.
+    이미 반올림해 넘긴 값(`distance_km`)의 소수 자리를 이 필터가 바꾸지 않는다.
+    DB에는 NULL로 남는 지표가 있으니 `round` · `int`에 넣기 전에 이 필터를 먼저 쓸 수 있게 `-`로 돌려준다
+    (`dur`와 같은 규약, 템플릿의 정의 안 된 값도 `-`).
+    """
+    if isinstance(value, bool):
+        return "-"
+    try:
+        if isinstance(value, numbers.Integral):        # numpy 정수도 든다. 소수점이 붙지 않게 정수로 둔다
+            number = int(value)
+        elif isinstance(value, numbers.Real):
+            number = float(value)
+        else:
+            text = str(value).strip().replace(",", "")
+            number = int(text) if re.fullmatch(r"[+-]?\d+", text) else float(text)
+    except Exception:                      # None · 빈 글 · 글자 · jinja2의 정의 안 된 값
+        return "-"
+    if isinstance(number, float) and (number != number or number in (float("inf"), float("-inf"))):
+        return "-"                         # NaN · 무한
+    if digits is not None:
+        return format(float(number), f",.{int(digits)}f")
+    return format(number, ",")
+
+
+templates.env.filters["num"] = format_number
+
 # 배정 이력 한 쪽에 실을 건수. 실행 1건이 평균 17.2행이므로(실측, 1.26.116)
 # 50이면 대략 3회 실행분이 한 쪽에 들어온다.
 #
@@ -391,6 +426,39 @@ def pipeline_progress(text: str) -> list[dict]:
             if (s := by_script.get(m.group(1).strip())):
                 s["status"] = "missing"
     return plan
+
+
+# 오류가 아닌 줄, 파이썬 역추적의 머리말과 예외 사슬 안내는 원인이 아니다.
+_TRACE_NOISE_RE = re.compile(
+    r"^(Traceback \(most recent call last\):"
+    r"|During handling of the above exception"
+    r"|The above exception was the direct cause)")
+FAILURE_LINES_MAX = 3
+FAILURE_LINE_CHARS = 200
+
+
+def failure_cause_lines(text: str, limit: int = FAILURE_LINES_MAX) -> list[str]:
+    """실패한 실행의 로그 끝에서 **원인으로 보이는 줄**을 최대 `limit`줄 뽑는다.
+
+    원인은 로그 맨 아래에 묻혀 있고 상단 경고는 '로그 마지막 부분에서 확인하세요'라고만 했다
+    (실측: 타슈 API 연결 실패의 `ConnectTimeout`). run_pipeline은 단계가 실패하면 그 단계의
+    출력 바로 뒤에 `실패: <스크립트> (exit code=N)`을 찍으므로, 원인은 **마지막 `[n/N] 실행:`
+    줄과 그 `실패:` 줄 사이**의 출력이다. 표식이 없으면(실패 줄 없이 끊긴 로그) 로그 끝을 쓴다.
+
+    파이썬 역추적이 들어 있으면 머리말과 소스 줄(들여쓴 줄)을 걷고 예외 줄만 남긴다.
+    줄이 길면 잘라 낸다. 경고 상자가 로그 덤프가 되지 않게.
+    """
+    lines = text.splitlines()
+    end = next((i for i in range(len(lines) - 1, -1, -1)
+                if _FAIL_RE.match(lines[i]) or _MISSING_RE.match(lines[i])), len(lines))
+    start = next((i + 1 for i in range(end - 1, -1, -1) if _START_RE.match(lines[i])), 0)
+    segment = lines[start:end]
+    if any(line.startswith("Traceback (most recent call last)") for line in segment):
+        segment = [line for line in segment if not line[:1].isspace()]
+    picked = [line.strip() for line in segment
+              if line.strip() and not _TRACE_NOISE_RE.match(line.strip())]
+    return [line if len(line) <= FAILURE_LINE_CHARS else line[:FAILURE_LINE_CHARS - 1] + "…"
+            for line in picked[-limit:]]
 
 
 
@@ -620,12 +688,15 @@ def _year_ago_period(periods) -> Optional[str]:
 
 
 def _index_context(error: Optional[str] = None,
-                   kind_changed: Optional[str] = None) -> dict:
+                   kind_changed: Optional[str] = None,
+                   kind: Optional[str] = None) -> dict:
     # `kind_changed`: 방금 종류를 바꾼 실행 — '저장된 실행' 표가 그 행이 든 쪽을 연다.
+    # `kind`: '저장된 실행'을 이 종류로 거른다(칩, `saved_run_kinds`). 없거나 모르는 값이면 전체.
     # 기간·시간대는 **요청마다 다시 읽는다.** 서버를 띄워 둔 채 새 달치 순수요를
     # 계산해도 곧바로 선택지에 나와야 하기 때문이다(project_config의 상수는
     # import 시점에 굳는다).
     periods = available_periods()
+    saved_kinds, saved_runs = saved_run_kinds(_saved_runs(), kind)
     return {
         "defaults": {
             "now": _suggested_now(),
@@ -665,7 +736,8 @@ def _index_context(error: Optional[str] = None,
         "running": jobs.running_job(),
         "jobs": jobs.list_jobs()[:15],
         "latest": catalog.latest_outputs(),
-        "pipeline_runs": _saved_runs(),
+        "pipeline_runs": saved_runs,
+        "saved_kinds": saved_kinds,
         # 종류를 바꾸고 돌아오면 쪽 넘기기가 1쪽에서 시작해 방금 고친 행이 숨었다
         # (1.26.283 검토 — 표를 10행씩 끊으면서 생겼다). 그 행에 표식을 달면
         # base.html의 쪽 넘기기가 그 행이 든 쪽을 연다.
@@ -700,6 +772,40 @@ def _run_groups(targets: list) -> list:
     return list(groups.values())
 
 
+def job_args_summary(job) -> str:
+    """작업 인자(명령줄 원문)의 사람이 읽는 요약: `10~15시 (낮) · 평일 · 21대 · 26년 03월`.
+
+    `/run` 실행 이력의 '인자' 칸이 `--run-kind plan --now … --skip-eda` 원문이라 어떤 조건으로 돌렸는지
+    읽으려면 플래그를 해독해야 했다. 회차 이름은 `DURATION_LABELS`, 요일 구분은 `DAY_TYPE_LABELS` 한 벌이다.
+    **인자에 있는 값만** 쓴다. 없는 플래그를 기본값으로 짐작해 채우지 않는다(`jobs.job_label`과 같은 규약).
+    읽을 것이 하나도 없으면 빈 문자열이고, 화면은 원문(또는 '(기본값)')을 그대로 보인다.
+
+    차량은 보유 대수와 회차당 투입 대수가 같으면 `21대` 하나로, 다르거나 하나만 있으면 이름을 붙인다.
+    """
+    pieces = []
+    durations = jobs.job_durations(job)
+    if durations:
+        pieces.append(DURATION_LABELS.get(durations[0], durations[0])
+                      + (f" 외 {len(durations) - 1}" if len(durations) > 1 else ""))
+    day_type = jobs._arg_value(job, "--day-type").strip()
+    if day_type:
+        pieces.append("요일 자동" if day_type == DAY_TYPE_AUTO else DAY_TYPE_LABELS.get(day_type, day_type))
+    fleet = jobs._arg_value(job, "--fleet-size").strip()
+    per_round = jobs._arg_value(job, "--vehicles-per-round").strip()
+    if fleet and per_round and fleet == per_round:
+        pieces.append(f"{fleet}대")
+    elif fleet or per_round:
+        pieces.append(" · ".join(part for part in (f"보유 {fleet}대" if fleet else "",
+                                                   f"회차당 {per_round}대" if per_round else "") if part))
+    period = jobs._arg_value(job, "--period").strip()
+    if period:
+        pieces.append(period)
+    return " · ".join(pieces)
+
+
+templates.env.globals["job_args_summary"] = job_args_summary
+
+
 def _saved_runs() -> list:
     """`/run` '저장된 실행' 표의 행 — **최신순 전부**와 실행별 회차 목록 (1.26.283).
 
@@ -719,6 +825,37 @@ def _saved_runs() -> list:
         run["durations"] = [{"value": d, "label": DURATION_LABELS.get(d, d)}
                             for d in (run.get("durations") or [])]
     return runs
+
+
+UNKNOWN_KIND = "unknown"
+
+
+def saved_run_kinds(runs: list, selected: Optional[str] = None) -> tuple:
+    """'저장된 실행'의 종류 칩과, 고른 종류로 거른 행.
+
+    반환: `([{value, label, count, current}], 거른 행)`. 칩은 전체 · 운영 계획 · 실험 · 수집이고
+    (이름은 `kind_labels` 한 벌이라 행 안의 종류 상자와 같다), 어느 종류도 아닌 행(`미정`)은
+    **있을 때만** 칩을 낸다. 거르는 값 `value`는 전체가 빈 문자열이고 나머지는 종류 이름이다.
+
+    예전에는 종류 구분 없이 최신순 한 줄이라, 도로 수집기(`roadprobe-*`, 수집)가 하루에도 몇 건씩
+    쌓여 1쪽이 전부 수집이었다(191건 중 74건). 모르는 `selected`는 전체로 본다. 틀린 주소가
+    빈 표를 내지 않게.
+    """
+    def kind_of(run: dict) -> str:
+        return run.get("kind") if run.get("kind") in RUN_KIND_LABELS else UNKNOWN_KIND
+
+    counts: dict = {}
+    for run in runs:
+        counts[kind_of(run)] = counts.get(kind_of(run), 0) + 1
+    chips = [{"value": "", "label": "전체", "count": len(runs)}]
+    chips += [{"value": kind, "label": label, "count": counts.get(kind, 0)}
+              for kind, label in RUN_KIND_LABELS.items()]
+    if counts.get(UNKNOWN_KIND):
+        chips.append({"value": UNKNOWN_KIND, "label": "미정", "count": counts[UNKNOWN_KIND]})
+    current = selected if selected in {c["value"] for c in chips} else ""
+    for chip in chips:
+        chip["current"] = chip["value"] == current
+    return chips, [r for r in runs if not current or kind_of(r) == current]
 
 
 def _run_kind(run_label: str) -> str:
@@ -863,11 +1000,12 @@ def home(request: Request):
 
 
 @app.get("/run")
-def index(request: Request, kind_changed: Optional[str] = None):
+def index(request: Request, kind_changed: Optional[str] = None, kind: Optional[str] = None):
     # `kind_changed`는 표식을 달 행을 고르는 데만 쓴다 — 없는 라벨이면 아무 행에도
     # 안 붙어 1쪽이 뜬다(예전 동작). 템플릿이 이스케이프하므로 그대로 넘긴다.
+    # `kind`는 '저장된 실행'의 종류 칩이다(`saved_run_kinds`). 모르는 값은 전체.
     return templates.TemplateResponse(request, "index.html",
-                                      _index_context(kind_changed=kind_changed))
+                                      _index_context(kind_changed=kind_changed, kind=kind))
 
 
 def _device_frame_path(path: str) -> str:
@@ -1112,7 +1250,9 @@ def run_detail(request: Request, job_id: str):
     view = _run_view(job)
     return templates.TemplateResponse(request, "run_detail.html", {
         "job": job, **view,
-        "result_links": _run_result_links(job, view["run_label"])})
+        "result_links": _run_result_links(job, view["run_label"]),
+        # 실패한 작업만: 로그 끝의 원인 줄을 상단 경고 안에 보인다(스크롤해서 찾게 하지 않는다).
+        "failure_lines": failure_cause_lines(view["log"]) if job.status == "failed" else []})
 
 
 def _run_result_links(job, run_label: Optional[str]) -> Optional[dict]:
@@ -1881,6 +2021,8 @@ def kpi_page(request: Request, run_label: Optional[str] = None):
         "stockout": stockout,
         "calibration": store.stockout_calibration(),
         "trends": trends,
+        # 추세 카드 격자의 열 수, 마지막 줄에 한 장만 남지 않게(`kpi_view.grid_columns`).
+        "trend_cols": kpi_view.grid_columns(len(trends)),
         "cost": cost, "cost_svg": cost_svg,
         "heat": heat, "heat_svg": heat_svg, "heat_legend": heat_legend,
         "forecast": forecast,
@@ -2305,7 +2447,7 @@ def _envelope(frame: pd.DataFrame, source: str, run_label: Optional[str],
 
 
 @app.get("/api/pipeline-runs")
-def api_pipeline_runs():
+def api_pipeline_runs(run_label: Optional[str] = None):
     """DB에 기록된 파이프라인 실행 이력 — 최신순(`runs.created_at`, `store.run_labels()`).
 
     1.26.283 전까지 이 docstring은 *"최신순"* 이라 적었지만 실제로는 라벨 사전
@@ -2317,8 +2459,14 @@ def api_pipeline_runs():
 
     웹에서 띄운 작업 상태를 보는 /api/runs/{job_id}와는 다른 개념이다.
     이쪽은 산출물이 어느 실행(run_label)에 속하는지를 다룬다.
+
+    `run_label`을 주면 그 실행의 행만 준다: `/run` '저장된 실행'에서 수집(`roadprobe-*`) 행은
+    지표 · 지시서 · 지도가 비어 있어 이 JSON 링크만 남기는데, 다른 JSON(`/api/stations` 등)은
+    수집 실행에 404라 갈 곳이 없었다. 없는 이름이면 빈 목록(`count` 0)이다.
     """
     runs = store.saved_runs()
+    if run_label and not runs.empty:
+        runs = runs[runs["run_label"] == run_label]
     return JSONResponse({"count": len(runs), "rows": store.records(runs)})
 
 

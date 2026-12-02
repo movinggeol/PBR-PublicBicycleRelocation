@@ -2671,7 +2671,7 @@ def test_배정_이력을_말없이_자르지_않는다():
     assert "ASSIGNMENTS_PER_PAGE" in src, "라우트가 쪽 크기를 안 정한다"
 
     html = _css("vehicles.html")
-    assert "전체 {{ assignments_total }}건" in html, "전체가 몇 건인지 안 말한다"
+    assert "전체 {{ assignments_total | num }}건" in html, "전체가 몇 건인지 안 말한다"
     assert "page={{ page + 1 }}" in html and "page={{ page - 1 }}" in html, \
         "나머지로 가는 길(쪽 넘기기)이 없다"
 
@@ -3733,7 +3733,7 @@ def test_목록을_만드는_사이_파일이_지워져도_화면은_뜬다(tmp_
 
     monkeypatch.setattr(catalog.os, "scandir", lambda path: _Listing(path))
     groups = {g["title"]: g["entries"] for g in catalog.list_csvs()}
-    names = [e["name"] for e in groups["순수요 (step0)"]]
+    names = [e["name"] for e in groups["순수요"]]
     assert names == ["a.csv"], f"지워진 파일 때문에 목록이 깨졌다: {names}"
 
 
@@ -3925,7 +3925,8 @@ def test_수집_화면의_기대_틱은_지금_창_기준이다(monkeypatch):
     monkeypatch.setattr(collect_view.store, "stock_station_count", lambda: 1361)
     ctx = collect_view.context()
     assert ctx["expected"] == 144, f"첫 행의 기대치를 집었다: {ctx['expected']}"
-    assert ctx["rows"][0]["기대"] == 49, "표의 그날 기대치는 그대로여야 한다"
+    first_day = next(r for r in ctx["rows"] if r["날짜"] == "2026-08-25")   # 표는 최신 날짜가 앞이라 날짜로 찾는다
+    assert first_day["기대"] == 49, "표의 그날 기대치는 그대로여야 한다"
 
 
 # ── 웹 대시보드 6차 점검 — 낡은 안내·조작 흐름 접근성 묶음 (1.26.272) ──────────
@@ -4917,3 +4918,285 @@ def test_클라우드_이미지는_한국_시각이고_로그가_끝없이_쌓�
             if "docker run" in line and not line.lstrip().startswith("#")]
     assert runs, "vm_setup.sh에서 docker run을 못 찾았다 — 검사가 낡았다"
     assert all("LOG_OPTS" in line for line in runs), f"로그 제한이 빠진 컨테이너: {runs}"
+
+
+# ── 실행 상세(실패): 원인 줄을 경고 안에 보인다 ─────────────────────────
+
+_LOG_접속_실패 = (
+    "[1/3] pipeline/step0_collect/tashu_api.py\n"
+    "[2/3] pipeline/step1_cluster/top_st_clustering.py\n"
+    "[3/3] pipeline/step2_optimize/ilp.py\n"
+    "\n[1/3] 실행: python pipeline/step0_collect/tashu_api.py --now X\n"
+    "타슈 API에 연결하지 못했습니다(이쪽 망일 수도 있습니다): ConnectTimeout\n"
+    "실패: pipeline/step0_collect/tashu_api.py (exit code=1)\n"
+    "파이프라인을 중단합니다.\n")
+
+
+def test_실패_원인_줄은_마지막_실행과_실패_표식_사이다():
+    """원인(`ConnectTimeout`)은 로그 맨 아래에 묻혀 있고 상단 경고는 '로그 마지막 부분에서
+    확인하세요'라고만 했다. 마지막 `실행:` 줄과 `실패:` 줄 사이가 그 단계의 출력이다."""
+    assert app_module.failure_cause_lines(_LOG_접속_실패) == [
+        "타슈 API에 연결하지 못했습니다(이쪽 망일 수도 있습니다): ConnectTimeout"]
+
+
+def test_실패_원인_줄은_역추적의_예외_줄만_남기고_최대_세_줄이다():
+    log = ("[1/1] 실행: python step.py\n"
+           "Traceback (most recent call last):\n"
+           '  File "step.py", line 3, in <module>\n'
+           "    main()\n"
+           "KeyError: 'stock'\n"
+           "\n"
+           "During handling of the above exception, another exception occurred:\n"
+           "\n"
+           "Traceback (most recent call last):\n"
+           '  File "step.py", line 9, in <module>\n'
+           "ValueError: 열 이름이 없습니다\n"
+           "실패: step.py (exit code=1)\n")
+    assert app_module.failure_cause_lines(log) == ["KeyError: 'stock'", "ValueError: 열 이름이 없습니다"]
+
+    many = "[1/1] 실행: x\n" + "".join(f"오류 {i}\n" for i in range(8)) + "실패: x (exit code=1)\n"
+    assert app_module.failure_cause_lines(many) == ["오류 5", "오류 6", "오류 7"]
+    assert app_module.failure_cause_lines(many, limit=1) == ["오류 7"]
+
+
+def test_실패_원인_줄은_표식이_없으면_로그_끝을_쓰고_빈_로그는_비운다():
+    assert app_module.failure_cause_lines("") == []
+    assert app_module.failure_cause_lines("실행 인자가 잘못되었습니다\n") == ["실행 인자가 잘못되었습니다"]
+    long_line = "가" * 500
+    cut = app_module.failure_cause_lines(f"[1/1] 실행: x\n{long_line}\n실패: x (exit code=1)\n")
+    assert len(cut) == 1 and len(cut[0]) == app_module.FAILURE_LINE_CHARS and cut[0].endswith("…")
+
+
+def _끝난_작업(monkeypatch, status, log):
+    class 작업:
+        id = "테스트실행"; is_running = False
+        started_at = "2026-09-10 21:00:00"; finished_at = "2026-09-10 21:05:00"
+        args: list[str] = []; kind = "plan"; run_label = "테스트실행"
+        returncode = 1 if status == "failed" else 0; error = None
+    작업.status = status
+    monkeypatch.setattr(jobs, "get_job", lambda jid: 작업())
+    monkeypatch.setattr(jobs, "read_log", lambda job: log)
+    monkeypatch.setattr(jobs, "read_log_tail", lambda job, *a, **k: log)
+
+
+def test_실패한_실행_상세는_경고_안에_원인_줄을_보인다(client, monkeypatch):
+    """원인이 로그 맨 아래에 묻혀 있었다. 경고 상자에 그 줄을 직접 넣는다."""
+    _끝난_작업(monkeypatch, "failed", _LOG_접속_실패)
+    html = client.get("/runs/테스트실행").text
+    alert = re.search(r'<div class="alert bad">(.*?)</div>', html, re.S).group(1)
+    assert "ConnectTimeout" in alert, "원인 줄이 경고 안에 없다"
+    assert 'class="cause-lines"' in alert and "로그 마지막의 오류 줄입니다" in alert
+    assert "<code>타슈 API에 연결하지 못했습니다" in alert
+
+    # 뽑을 줄이 없으면 예전 안내 그대로
+    _끝난_작업(monkeypatch, "failed", "")
+    alert = re.search(r'<div class="alert bad">(.*?)</div>', client.get("/runs/테스트실행").text, re.S).group(1)
+    assert "cause-lines" not in alert and "로그의 마지막 부분에서 원인을 확인하세요" in alert
+
+    # 실패가 아닌 작업에는 원인 줄 상자가 없다
+    _끝난_작업(monkeypatch, "success", _LOG_접속_실패)
+    assert 'class="cause-lines"' not in client.get("/runs/테스트실행").text
+
+
+# ── 재고 수집 화면: 날짜별 표는 최신 날짜부터 ───────────────────────────
+
+def test_수집_화면의_날짜별_표는_최신_날짜가_앞이다(monkeypatch):
+    """수집기 표는 오래된 날부터라 오늘이 10행 쪽의 **마지막 쪽**에 있었다.
+
+    표의 순서만 뒤집는다. 기간(`span`)·마지막 관측일(`last_seen`)은 수집기 순서로 셌고 그대로여야 한다.
+    """
+    from datetime import time as clock
+    from webapp import collect_view
+
+    class 도구:
+        DEFAULT_WINDOW = "00:00-23:50"; DEFAULT_INTERVAL = 10; TASK_NAME = "PBR재고수집"
+        @staticmethod
+        def registered_args():
+            return {"window": "00:00-23:50", "interval": 10, "include_holidays": True}
+        @staticmethod
+        def parse_window(window):
+            return clock(0, 0), clock(23, 50)
+        @staticmethod
+        def expected_ticks(start, end, interval):
+            return 144
+        @staticmethod
+        def coverage(start, end, interval):
+            days = ["2026-11-01", "2026-11-02", "2026-11-03"]
+            return pd.DataFrame([
+                {"날짜": d, "요일": "평일", "틱": 144, "기대": 144, "결측": 0, "실패": 0,
+                 "구간": 1, "덮은 시간": "00:00~23:50", "상태": "온전"} for d in days])
+
+    monkeypatch.setattr(collect_view, "_tool", lambda: 도구)
+    monkeypatch.setattr(collect_view.store, "stock_station_count", lambda: 1361)
+    ctx = collect_view.context()
+    assert [r["날짜"] for r in ctx["rows"]] == ["2026-11-03", "2026-11-02", "2026-11-01"], \
+        "최신 날짜가 앞이 아니다"
+    assert ctx["span"] == "2026-11-01 ~ 2026-11-03" and ctx["last_seen"] == "2026-11-03"
+    assert ctx["intact"] == ["2026-11-01", "2026-11-02", "2026-11-03"], "온전한 날 목록은 수집기 순서 그대로다"
+
+
+# ── /run 실행 이력: '인자' 칸은 요약, 명령줄 원문은 접는다 ─────────────────
+
+_ARGS_전체 = ["--run-kind", "plan", "--now", "2026-11-10 13", "--period", "26년 03월",
+            "--duration", "_10_15", "--day-type", "weekday", "--fleet-size", "21",
+            "--vehicles-per-round", "21", "--skip-eda"]
+
+
+def test_인자_요약은_회차_요일_대수_기간_순이고_이름은_설정에서_읽는다():
+    """'--run-kind plan --now … --skip-eda' 원문을 해독하지 않고 어떤 조건인지 읽게 한다.
+
+    회차 이름은 `DURATION_LABELS`, 요일은 `DAY_TYPE_LABELS` 한 벌이다(화면에 박지 않는다).
+    """
+    summary = app_module.job_args_summary(jobs.Job(id="x", args=list(_ARGS_전체)))
+    assert summary == f"{project_config.DURATION_LABELS['_10_15']} · 평일 · 21대 · 26년 03월", summary
+
+
+def test_인자_요약은_인자에_있는_값만_쓴다():
+    make = lambda *args: jobs.Job(id="x", args=list(args))      # noqa: E731
+    assert app_module.job_args_summary(make()) == "", "인자가 없으면 짐작해 채우지 않는다"
+    assert app_module.job_args_summary(make("--skip-api", "--run-kind", "plan")) == ""
+    # 보유 대수와 회차당 대수가 다르거나 하나뿐이면 이름을 붙인다
+    assert app_module.job_args_summary(make("--fleet-size", "21", "--vehicles-per-round", "15")) \
+        == "보유 21대 · 회차당 15대"
+    assert app_module.job_args_summary(make("--vehicles-per-round", "15")) == "회차당 15대"
+    # 시간대가 여럿이면 첫 회차 + 나머지 수(저장된 실행 표와 같다), 요일 자동·모르는 코드
+    multi = app_module.job_args_summary(make("--duration", "_05_10,_10_15", "--day-type", "auto"))
+    assert multi == f"{project_config.DURATION_LABELS['_05_10']} 외 1 · 요일 자동"
+    assert app_module.job_args_summary(make("--duration", "_99_99")) == "_99_99", "모르는 코드는 그대로"
+    # 값이 빠진 끝 플래그에서 죽지 않는다
+    assert app_module.job_args_summary(make("--now", "x", "--duration")) == ""
+
+
+def test_실행_이력의_인자_칸은_요약을_보이고_원문은_접는다(client, monkeypatch):
+    done = jobs.Job(id="20261110-134309-166", status="failed", args=list(_ARGS_전체),
+                    started_at="2026-11-10 13:43:09", finished_at="2026-11-10 13:43:38")
+    old = jobs.Job(id="20260901-000000-000", status="success", args=[],
+                   started_at="2026-09-01 00:00:00", finished_at="2026-09-01 00:01:00")
+    monkeypatch.setattr(jobs, "list_jobs", lambda: [done, old])
+
+    html = client.get("/run").text
+    cell = re.search(r'<td class="wrap muted" data-label="인자">(.*?)</td>', html, re.S).group(1)
+    assert '<details class="args-raw">' in cell
+    summary = re.search(r"<summary>(.*?)</summary>", cell, re.S).group(1)
+    assert summary == f"{project_config.DURATION_LABELS['_10_15']} · 평일 · 21대 · 26년 03월"
+    assert "--run-kind plan --now 2026-11-10 13" in re.search(r"<code>(.*?)</code>", cell, re.S).group(1), \
+        "명령줄 원문이 펼침 안에 없다"
+    assert "--run-kind" not in summary, "요약에 플래그 원문이 섞였다"
+
+    # 읽을 인자가 없는 옛 작업은 예전처럼 '(기본값)'
+    cells = re.findall(r'<td class="wrap muted" data-label="인자">(.*?)</td>', html, re.S)
+    assert len(cells) == 2 and cells[1].strip() == "(기본값)" and "details" not in cells[1]
+
+
+# ── 단위 · 수 표기 통일: 결품 시간은 '시간', 큰 수는 천 단위 구분 ────────────
+
+def test_num_필터는_천_단위로_끊고_결측은_줄표다():
+    """`/collect`에만 `8,115`가 있고 홈 `1811.7 km` · `/vehicles` `3475.29 km` · `1906`에는 없었다.
+    `dur` · `secs`와 같은 자리(Jinja 필터)에서 한 벌로 낸다."""
+    import numpy as np
+
+    fmt = app_module.format_number
+    assert fmt(1906) == "1,906" and fmt(985) == "985" and fmt(0) == "0"
+    assert fmt(3475.29) == "3,475.29" and fmt(1811.7) == "1,811.7"
+    assert fmt(-12345.5) == "-12,345.5"
+    assert fmt(np.int64(1906)) == "1,906", "numpy 정수에 소수점이 붙으면 안 된다"
+    assert fmt(np.float64(3475.29)) == "3,475.29"
+    assert fmt("1234567") == "1,234,567" and fmt("1,234.5") == "1,234.5"
+    assert fmt(3475.2, digits=2) == "3,475.20" and fmt(1906, digits=0) == "1,906"
+    # DB에는 NULL로 남는 지표가 있다. 화면 전체가 500이 되지 않고 '-'다(`dur`와 같다)
+    for missing in (None, "", "abc", float("nan"), float("inf"), True):
+        assert fmt(missing) == "-", missing
+    assert app_module.templates.env.filters["num"] is fmt
+    assert app_module.templates.env.from_string("{{ s.x | num }}").render(s={}) == "-", \
+        "템플릿의 정의 안 된 값에서 죽는다"
+
+
+def test_큰_수는_천_단위_구분으로_나온다(client, monkeypatch):
+    """홈의 이동거리 · 옮긴 대수, `/vehicles`의 누적 표 · 배정 이력 표 · 건수에 쉼표가 붙는다."""
+    import pandas as pd
+
+    from webapp import store
+
+    monkeypatch.setattr(store, "vehicle_workload", lambda: pd.DataFrame([
+        {"vehicle_id": "V01", "active": 1, "rounds": 45, "bikes": 1906, "distance_km": 3475.29,
+         "minutes": 5400.0, "last_run": None, "last_duration": None, "last_kind": None}]))
+    rows = pd.DataFrame([{"run_label": "A", "duration": "_05_10", "vehicle_id": "V01", "cluster": 0,
+                          "stations": 1361, "bikes": 1234, "distance_km": 1811.7, "minutes": 100.0}])
+    monkeypatch.setattr(store, "vehicle_assignments", lambda *a, **k: rows)
+    monkeypatch.setattr(store, "vehicle_assignment_count", lambda *a, **k: 2416)
+    html = client.get("/vehicles").text
+    assert 'data-label="옮긴 대수">1,906</td>' in html, "누적 표의 옮긴 대수"
+    assert "3,475.29 km" in html, "누적 표의 누적 거리"
+    assert 'data-label="대여소">1,361</td>' in html and 'data-label="옮긴 대수">1,234</td>' in html
+    assert "1,811.7 km" in html, "배정 이력의 거리"
+    assert "2,416건" in html, "배정 이력 머리의 건수"
+    assert "3475.29" not in html and ">1906<" not in html, "쉼표 없는 옛 꼴이 남았다"
+
+
+def test_결품_시간의_단위는_어느_화면에서나_시간이다():
+    """홈 `0.6h` · `1.81h`, `/m/progress` `0.74h`, `/kpi` 추세 끝값 `0.60h`인데 `/kpi` 타일만 `0.6시간`이었다.
+    사람이 읽는 글의 단위는 '시간'이다(값 풍선 · 표 · 타일 모두)."""
+    from webapp import kpi_view
+
+    units = {title: unit for _, title, unit, *_ in kpi_view.TRENDS}
+    assert units["결품 시간"] == "시간" and units["포화 시간"] == "시간", units
+    found = []
+    pattern = re.compile(r'}}\s*h\b|unit">h<|<small>h</small>|\{y:\.2f\}h\b')
+    root = Path(__file__).resolve().parents[1] / "webapp"
+    for path in sorted(list((root / "templates").glob("*.html")) + list(root.glob("*.py"))):
+        for no, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if pattern.search(line):
+                found.append(f"{path.name}:{no}: {line.strip()[:100]}")
+    assert not found, "결품 시간에 영문 h 단위가 남았다:\n" + "\n".join(found)
+
+
+# ── 풍선(툴팁)이 지금 표시와 맞는다: 예산 초과는 붉게가 아니라 차분한 색 + ⚠ ────
+
+def test_풍선이_예산_초과를_붉게_표시한다고_말하지_않는다():
+    """2026-11-07부터 시간 예산 초과는 붉은 경고가 아니라 차분한 색 + `⚠`다(참고 기준이라 넘어도 오류가 아님).
+    '최장 작업'(`/kpi`) · '작업 시간'(`/vehicles`) · '기준선 대비'(`/kpi`) 풍선은 그 뒤에도 *"붉게 표시됩니다"*
+    라고 말하고 있었다. 풍선은 30자(공백 포함) 이내로 쓴다."""
+    root = Path(__file__).resolve().parents[1] / "webapp" / "templates"
+    css = _css("base.html")
+    row = re.search(r"tr\.over-budget td \{([^}]*)\}", css).group(1)
+    assert "--critical" not in row and "--surface-2" in row, "초과 행 바탕이 바뀌었다면 이 시험과 풍선 문구를 함께 본다"
+
+    for name, needle in (("kpi.html", "최장 작업"), ("vehicles.html", "작업 시간"), ("kpi.html", "기준선 대비")):
+        text = (root / name).read_text(encoding="utf-8")
+        tip = re.search(r'data-tip="([^"]*)">' + needle + "</span>", text).group(1)
+        assert "붉" not in tip and "⚠" in tip, f"{name} '{needle}' 풍선이 지금 표시와 다르다: {tip}"
+        assert len(tip) <= 30, f"{name} '{needle}' 풍선이 30자를 넘는다({len(tip)}자): {tip}"
+
+    # 어느 풍선도 '붉게'라 하지 않는다. 붉게 칠하는 것은 실패한 진행 단계의 표시뿐이다
+    found = []
+    for path in sorted(root.glob("*.html")):
+        text = re.sub(r"\{#.*?#\}", "", path.read_text(encoding="utf-8"), flags=re.S)
+        found += [f"{path.name}: {m.group(1)[:50]}" for m in re.finditer(r'data-tip="([^"]*붉[^"]*)"', text)]
+    assert not found, "붉게 표시된다고 말하는 풍선이 남았다:\n" + "\n".join(found)
+
+
+# ── 산출물 분류의 표시 이름: 개발 용어가 아니라 화면 용어 ───────────────────
+
+def test_산출물_분류_이름에_개발_용어가_비치지_않는다():
+    """`/maps` · `/data` · `/run`이 '클러스터 지도 (step1)' · 'VRP 경로 지도 (step3)' · 'Pick/Drop 후보' ·
+    '성능 지표 (step4)'로 보였다. 같은 개념을 범례 · 지시서는 '군집', 내비는 '성과 지표', 작업은 '수거 · 배송'으로
+    부른다(`docs/GLOSSARY.md`). 바뀌는 것은 **표시 이름뿐**이다. 폴더 열쇠는 `MAP_DRAWERS` · 산출물 위치와 묶여 있다."""
+    from webapp import catalog
+
+    titles = [t for t, _, _ in catalog.MAP_CATEGORIES + catalog.CSV_CATEGORIES]
+    for title in titles:
+        assert not re.search(r"step\d|Pick|Drop|클러스터", title), f"개발 용어가 화면에 비친다: {title}"
+    assert [t for t, _, _ in catalog.MAP_CATEGORIES] == ["군집 지도", "경로 지도", "불균형 개선 지도"]
+    csv = dict((subdir + "/" + pattern, title) for title, subdir, pattern in catalog.CSV_CATEGORIES)
+    assert csv["ILP/후보/*.csv"] == "수거·배송 후보"
+    assert csv["성능 지표/verification*.csv"] == "성과 지표"
+    for part in ("이동 계획", "방문 계획"):
+        assert any(t.startswith(part) for t in titles), f"{part}이 없다"
+    assert len(set(titles)) == len(titles), "분류 이름이 겹친다"
+
+    # 폴더 열쇠(둘째 칸)는 그대로다
+    assert [s for _, s, _ in catalog.MAP_CATEGORIES] == [
+        "ILP/visualization", "VRP/visualization", "성능 지표/visualization"]
+    assert [s for _, s, _ in catalog.CSV_CATEGORIES] == [
+        "대여소별 재고", "대여소별 주차대수", "대여소 정보", "순수요", "재배치 정보",
+        "ILP/후보", "ILP", "VRP", "성능 지표", "성능 지표"]

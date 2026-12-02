@@ -35,10 +35,10 @@ from webapp import store
 # 정렬이 임의가 되고, 없는 상관관계가 있는 것처럼 보인다. 그래서 지표마다 작은
 # 그래프를 따로 낸다.
 TRENDS = (
-    ("stockout_hours_after", "결품 시간", "h", 1, "stations", True),
+    ("stockout_hours_after", "결품 시간", "시간", 1, "stations", True),
     # 결품의 **반대쪽**이다. 결품만 보면 "채우면 좋다"가 되는데, 채워서 포화가
     # 늘면 반납이 막힌다 — 둘을 나란히 놔야 그 맞바꿈이 보인다(1.26.101).
-    ("saturation_hours_after", "포화 시간", "h", 1, "stations", True),
+    ("saturation_hours_after", "포화 시간", "시간", 1, "stations", True),
     ("improvement_per_km", "km당 개선", "대", 1, "total_distance_km", False),
     ("max_cluster_minutes", "최장 작업", "분", 1, None, True),
     ("avg_improvement_rate", "평균 개선률", "%", 100, "stations", False),
@@ -283,6 +283,21 @@ def trends(rows: pd.DataFrame, limit: int = 12, order: Optional[list] = None) ->
     return series
 
 
+def grid_columns(count: int, widest: int = 4) -> int:
+    """카드 `count`장을 격자에 놓을 때, **마지막 줄에 한 장만 남지 않는** 가장 넓은 열 수(최대 `widest`).
+
+    추세 카드는 다섯 장인데 격자가 넓은 화면에서 네 열이라 `4 + 1`로 한 장이 혼자 남았다(1400px 이상).
+    다섯 장은 세 열(`3 + 2`)이면 두 줄이 모두 찬다. 마지막 줄이 비는 것은 괜찮고 한 장만 남는 것만 피한다
+    (`count % 열 수`가 0이거나 2 이상). 화면 폭이 모자라면 CSS의 카드 최소 폭이 열 수를 더 줄인다.
+    """
+    if count <= 1:
+        return 1
+    for columns in range(min(widest, count), 1, -1):
+        if count % columns != 1:
+            return columns
+    return 1
+
+
 def cost_benefit(rows: pd.DataFrame) -> dict:
     """효과·비용 산점도. 점 하나가 실행·회차 하나다.
 
@@ -310,7 +325,7 @@ def cost_benefit(rows: pd.DataFrame) -> dict:
                 skipped += 1
                 continue
             y = float(before) - float(after)
-            y_text = f"결품 {y:.2f}h 감소"
+            y_text = f"결품 {y:.2f}시간 감소"
         else:
             rate = row.get("avg_improvement_rate")
             if rate is None or pd.isna(rate):

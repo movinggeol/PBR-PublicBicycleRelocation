@@ -3,6 +3,7 @@
 임시 DB(conftest의 `PBR_DB_PATH`)에 재고 한 틱 · 계획 한 개 · 순수요 하루를 넣고, 식이 ML 14번 베이스라인 ③과
 같은 답을 내는지, 옛 재고와 없는 계획에서 목록을 내지 않고 물러나는지 본다.
 """
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -71,6 +72,7 @@ def test_맞는_계획이_없으면_목록을_내지_않는다():
         _seed(conn, day_type="holiday")       # 평일 10~15시 계획이 없다
     ctx = uv.context(1, now=datetime(2026, 9, 29, 13, 5))
     assert "계획이 아직 없어" in ctx["error"] and ctx["drop"] == []
+    assert ctx["plan_missing"] is True
 
 
 def test_빈_DB와_엉뚱한_지평에서도_화면이_뜬다():
@@ -80,4 +82,54 @@ def test_빈_DB와_엉뚱한_지평에서도_화면이_뜬다():
     response = TestClient(app).get("/upcoming?hours=7")
     assert response.status_code == 200
     assert "수집한 재고가 없습니다" in response.text
-    assert 'href="/upcoming?hours=1" aria-current="page"' in response.text, "열지 않은 지평은 1시간으로 물러난다"
+    assert re.search(r'<a href="/upcoming\?hours=1" aria-current="true">1시간 뒤</a>', response.text), (
+        "열지 않은 지평은 1시간으로 물러난다")
+
+
+def _화면(monkeypatch, hours: int = 1) -> str:
+    """고정한 시각(13:05)의 `/upcoming` 화면, 서버 시계에 기대지 않는다."""
+    from fastapi.testclient import TestClient
+    from webapp import app as app_module
+
+    original = uv.context
+    monkeypatch.setattr(app_module.upcoming_view, "context",
+                        lambda h: original(h, now=datetime(2026, 9, 29, 13, 5)))
+    return TestClient(app_module.app).get(f"/upcoming?hours={hours}").text
+
+
+def test_계획이_없다는_안내는_회차_이름으로_말하고_계획_실행으로_보낸다(monkeypatch):
+    """'평일 _00_05 회차의 계획이 아직 없어…'처럼 회차 **코드**가 비치고 다음에 할 일이 없었다."""
+    from project_config import DURATION_LABELS
+
+    with db.session() as conn:
+        _seed(conn, day_type="holiday")       # 평일 10~15시 계획이 없다
+    ctx = uv.context(1, now=datetime(2026, 9, 29, 13, 5))
+    name = DURATION_LABELS["_10_15"]
+    assert ctx["error"] == f"평일 {name} 회차의 계획이 아직 없어 목표 재고를 모릅니다.", ctx["error"]
+    assert "_10_15" not in ctx["error"], "회차 코드가 문구에 비친다"
+
+    html = _화면(monkeypatch)
+    alert = re.search(r'<div class="alert"><span>(.*?)</span></div>', html, re.S).group(1)
+    assert name in alert and "_10_15" not in alert
+    assert '<a href="/run">계획 실행</a>' in alert, "다음 행동(계획 실행)으로 가는 길이 없다"
+
+
+def test_계획이_있으면_안내_링크는_붙지_않고_타일도_회차_이름이다(monkeypatch):
+    from project_config import DURATION_LABELS
+
+    with db.session() as conn:
+        _seed(conn)
+    html = _화면(monkeypatch)
+    assert "계획이 아직 없어" not in html and "먼저 계획을 세우세요" not in html
+    tile = re.search(r"평일 (.*?) 회차 · 재고", html).group(1)
+    assert tile == DURATION_LABELS["_10_15"], f"타일 덧말에 회차 코드가 비친다: {tile}"
+
+
+def test_시점_고르기는_붙은_단추다(monkeypatch):
+    """글자 링크 둘이 `/orders`·`/maps`의 회차 고르기(`.seg`)와 다른 규격이었다."""
+    html = _화면(monkeypatch, hours=3)
+    group = re.search(r'<div class="seg" role="group" aria-labelledby="upcoming-hours-name">(.*?)</div>', html, re.S)
+    assert group, "붙은 단추(.seg)가 없다"
+    links = re.findall(r'<a href="(/upcoming\?hours=\d)"( aria-current="true")?>(\d)시간 뒤</a>', group.group(1))
+    assert [(h, bool(cur)) for h, cur, _ in links] == [("/upcoming?hours=1", False), ("/upcoming?hours=3", True)]
+    assert 'id="upcoming-hours-name">시점</span>' in html

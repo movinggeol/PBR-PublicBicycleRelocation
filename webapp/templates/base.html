@@ -568,7 +568,12 @@
     /* 구분선·강조 막대가 무슨 뜻인지 적는 자리. 그 색으로 적어야 무엇을
        가리키는지 이어진다. */
     .viz-axis.note { fill: var(--critical-ink); font-size: 10px; }
-    .viz-value { fill: var(--ink); font-size: 11px; font-weight: 600; }
+    /* 끝점 값 글자가 꺾은선 · 점과 겹쳐도 읽히게 카드 면색의 둘레(후광)를 두른다. 단위가 '시간'으로 길어지며
+       ('0.60시간') 글이 앞 구간의 선과 닿았다. 면색과 같은 둘레라 겹치지 않는 곳에서는 보이지 않는다. */
+    .viz-value {
+      fill: var(--ink); font-size: 11px; font-weight: 600;
+      paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round;
+    }
     .viz-card { padding: var(--sp-md) var(--sp-md) var(--sp-sm); }
     .viz-card h3 { margin: 0 0 2px; font-size: var(--fs-ui); color: var(--ink-2); }
     .viz-card .hint { display: block; margin-bottom: var(--sp-xs); }
@@ -582,6 +587,11 @@
     .viz-grid2 {
       display: grid; gap: var(--sp-sm);
       grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    }
+    /* 열 수를 카드 수로 제한한 격자(`--viz-cols`, /kpi 추세). 카드 최소 폭을 '가로의 1/열 수'로 올려 그 열 수를 넘기지
+       않는다. 화면이 좁으면 280px이 더 커서 열이 알아서 줄어든다. */
+    .viz-grid2.viz-cols {
+      grid-template-columns: repeat(auto-fit, minmax(max(280px, calc((100% - (var(--viz-cols) - 1) * var(--sp-sm)) / var(--viz-cols))), 1fr));
     }
     .viz-grid2 > .viz-card { display: flex; flex-direction: column; }
     .viz-grid2 > .viz-card > .viz-table { margin-top: auto; }
@@ -1098,6 +1108,8 @@
     }
     .seg a:hover { background: var(--parchment); color: var(--ink); text-decoration: none; }
     .seg a[aria-current] { background: var(--blue); color: var(--on-blue); font-weight: 600; }
+    /* 칸 이름 뒤의 개수('실험 20' 같은 종류 칩). 이름보다 한 단 가볍게, 자릿수가 달라도 줄이 맞게. */
+    .seg .count { font-weight: 400; font-variant-numeric: tabular-nums; }
     /* 좁은 화면 — 한 줄에 한 칸, 판은 줄 폭 전체로 뜬다(상자 자리에 두면 오른쪽이 잘린다).
        회차는 2 × 2다: 넷을 한 줄에 두면 390px에서 '05~10시 (출근)'이 세로로 쪼개진다. */
     [data-narrow] .pickbar { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -1278,6 +1290,15 @@
     [data-narrow] .hero { padding: var(--sp-lg) 0 var(--sp-md); }
     [data-narrow] { --fs-hero: 30px; --fs-lead: 18px; }
     [data-narrow] .card { padding: var(--sp-md); }
+    /* 통계 타일은 2열이다. 1열이면 홈의 타일 넷이 첫 화면(844px)을 넘었다. 열 폭이 190px 아래라
+       값 글자는 22px로 한 단 내리고(`--fs-stat`, 날짜 '2026-12-02'가 하이픈에서 꺾이지 않는 크기),
+       긴 값('2시간 48분 42초')은 **공백에서** 줄을 바꾼다.
+       폭이 360px 아래(400% 확대의 320px 등)면 2열로는 숫자 하나('1811.7km')가 낱말 중간에서 꺾여
+       1열로 둔다. 2열은 360px부터다. */
+    @media (min-width: 360px) {
+      [data-narrow] .tiles { --fs-stat: 22px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    [data-narrow] .tile .value { overflow-wrap: break-word; }
     [data-narrow] .btn { padding: 13px 20px; }        /* 44px 이상 */
     /* 손가락으로 누르는 것은 전부 44px을 넘겨야 한다. 표 안의 링크가 16~21px
        이라 이웃한 링크를 잘못 누르기 쉬웠다(실측: /data 100개, /maps 30개).
@@ -1385,8 +1406,9 @@
       /* 글자가 "좌표"(2자) → "복사됨"(3자)으로 바뀐다. 폭을 안 잡으면 누를
          때마다 단추가 늘어나 옆 단추를 아래로 밀어낸다(실측: 첫 행만 세로로
          쌓였다). 지시서의 대여소 칸이 114px이라 두 단추가 나란히 서려면
-         하나가 3.4em을 넘으면 안 된다 — 실패 메시지도 3자로 맞춰 뒀다. */
-      min-width: 50px;
+         하나가 3.4em을 넘으면 안 된다 — 실패 메시지도 3자로 맞춰 뒀다.
+         2열 카드로 줄어든 지금은 칸 안쪽 폭이 88px뿐이라 한 쌍으로 붙여(아래 `.copy-row`) 42 + 42px로 둔다. */
+      min-width: 42px;
     }
     .copy-btn:hover { background: var(--parchment); }
     .copy-btn:active { transform: scale(.97); }
@@ -1394,7 +1416,13 @@
        ("복사됨"/"길게 눌러 복사"). 색은 거들 뿐이다(DESIGN.md 규칙 5). */
     .copy-btn[data-copied="ok"] { color: var(--good-ink); border-color: var(--good-ink); }
     .copy-btn[data-copied="fail"] { color: var(--critical-ink); border-color: var(--critical-ink); }
-    .copy-row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+    /* 좌표 · 이름은 **한 쌍**이다. 붙여서 한 줄에 둔다. 따로 떼어 놓으면(gap 6px, 줄바꿈) 지시서의 대여소 칸이
+       88px라 둘이 세로로 쌓여 한 행이 118px이 됐다(1400px 실측). 붙은 단추(`.seg`)와 같은 말이다: 사이 선은 하나, 바깥
+       모서리만 둥글다. 줄은 바꾸지 않는다. 누르면 글이 '복사됨'(3자)으로 늘어도 쌓이지 않는다. */
+    .copy-row { display: flex; gap: 0; flex-wrap: nowrap; margin-top: 4px; }
+    .copy-row .copy-btn + .copy-btn { margin-left: -1px; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+    .copy-row .copy-btn:has(+ .copy-btn) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+    .copy-row .copy-btn:hover, .copy-row .copy-btn:focus-visible { position: relative; }   /* 겹친 선 위로 올린다 */
     /* 좁은 화면에서는 손가락으로 누르므로 44px을 채운다. */
     [data-narrow] .copy-btn { padding: 12px 12px; }
 

@@ -23,10 +23,15 @@ from project_config import DATA_ROOT, DURATIONS, LEGACY_DURATIONS, PP_ROOT, PROJ
 ALLOWED_SUFFIXES = {".html", ".csv"}
 
 # (표시 이름, pp_data 기준 폴더, 패턴)
+#
+# 표시 이름은 화면이 쓰는 한국어 용어다(`docs/GLOSSARY.md`). 범례 · 지시서는 '군집', 내비는 '성과 지표',
+# 작업은 '수거 · 배송'이라 부른다. 예전에는 '클러스터 지도 (step1)' · 'VRP 경로 지도 (step3)' ·
+# 'Pick/Drop 후보 (step1)'처럼 단계 번호와 알고리즘 이름이 그대로 비쳤다. **폴더 열쇠(둘째 칸)는 그대로다**.
+# `MAP_DRAWERS` · 산출물 파일 위치가 이것으로 묶여 있다(`tests/test_mapviz.py`가 둘의 일치를 지킨다).
 MAP_CATEGORIES = [
-    ("클러스터 지도 (step1)", "ILP/visualization", "*.html"),
-    ("VRP 경로 지도 (step3)", "VRP/visualization", "*.html"),
-    ("불균형 개선 지도 (step4)", "성능 지표/visualization", "*.html"),
+    ("군집 지도", "ILP/visualization", "*.html"),
+    ("경로 지도", "VRP/visualization", "*.html"),
+    ("불균형 개선 지도", "성능 지표/visualization", "*.html"),
 ]
 
 # 각 폴더의 지도를 **그리는 모듈**. 낡음 판정에 쓴다 —
@@ -51,16 +56,16 @@ MAP_DRAWERS = {
 _HEAD_BYTES = 64 * 1024
 
 CSV_CATEGORIES = [
-    ("대여소별 재고 (step0)", "대여소별 재고", "*.csv"),
-    ("대여소별 주차대수 (step0)", "대여소별 주차대수", "*.csv"),
-    ("대여소 정보 (step0)", "대여소 정보", "*.csv"),
-    ("순수요 (step0)", "순수요", "*.csv"),
-    ("재배치 정보 (step0)", "재배치 정보", "*.csv"),
-    ("Pick/Drop 후보 (step1)", "ILP/후보", "*.csv"),
-    ("ILP 계획 (step2)", "ILP", "ILP_plan*.csv"),
-    ("VRP 계획 (step2)", "VRP", "VRP_plan*.csv"),
-    ("성능 지표 (step4)", "성능 지표", "verification*.csv"),
-    ("경로 요약 (step4)", "성능 지표", "route_summary*.csv"),
+    ("대여소별 재고", "대여소별 재고", "*.csv"),
+    ("대여소별 주차대수", "대여소별 주차대수", "*.csv"),
+    ("대여소 정보", "대여소 정보", "*.csv"),
+    ("순수요", "순수요", "*.csv"),
+    ("재배치 정보", "재배치 정보", "*.csv"),
+    ("수거·배송 후보", "ILP/후보", "*.csv"),
+    ("이동 계획 (ILP)", "ILP", "ILP_plan*.csv"),
+    ("방문 계획 (VRP)", "VRP", "VRP_plan*.csv"),
+    ("성과 지표", "성능 지표", "verification*.csv"),
+    ("경로 요약", "성능 지표", "route_summary*.csv"),
 ]
 
 

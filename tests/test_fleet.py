@@ -228,3 +228,58 @@ def test_건수는_같은_조건으로_센다(conn):
     assert db.count_assignments(conn) == 10
     assert db.count_assignments(conn, run_label="2026-09-01 09") == 5
     assert len(db.assignment_history(conn, run_label="2026-09-01 09")) == 5
+
+
+def _실행_시각(conn, run_label, created_at, kind=None):
+    """`runs`에 실행 행을 시각과 함께 넣는다(`ensure_run`은 시각이 '지금'이라 순서를 못 세운다)."""
+    conn.execute(
+        "INSERT OR REPLACE INTO runs (run_label, kind, created_at) VALUES (?, ?, ?)",
+        (run_label, kind, created_at))
+    conn.commit()
+
+
+def test_배정_이력은_계획_먼저_최신순이다(conn):
+    """`/vehicles` 첫 쪽이 `sweep-21` 같은 영문 라벨의 실험이던 것을 막는다.
+
+    예전 정렬은 `run_label` 사전 역순이라 영문 라벨이 `2026-*` 날짜 라벨보다 앞에 왔다.
+    다른 실행 목록(`plan_runs()` · `plan_targets()`)은 1.26.283에 '계획 먼저 · 최신순'이
+    됐는데 이 표만 남아 있었다.
+    """
+    _round(conn, "2026-08-01 09", "_05_10", {0: 60.0})            # 계획, 오래됨
+    _round(conn, "2026-09-01 09", "_05_10", {0: 60.0})            # 계획, 최신
+    _round(conn, "sweep-21", "_05_10", {0: 60.0})                 # 실험(라벨로 짐작)
+    _round(conn, "옛라벨 09", "_05_10", {0: 60.0})                # runs에 없는 옛 라벨(짐작은 계획)
+    _실행_시각(conn, "2026-08-01 09", "2026-08-01 09:30:00", "plan")
+    _실행_시각(conn, "2026-09-01 09", "2026-09-01 09:30:00", "plan")
+    _실행_시각(conn, "sweep-21", "2026-09-20 12:00:00", "experiment")   # 시각은 가장 늦다
+
+    labels = list(dict.fromkeys(db.assignment_history(conn)["run_label"]))
+    assert labels == ["2026-09-01 09", "2026-08-01 09", "옛라벨 09", "sweep-21"], (
+        "계획이 먼저(시각 모르는 옛 라벨은 계획 중 맨 뒤), 실험은 시각이 가장 늦어도 그 뒤여야 한다")
+
+
+def test_배정_이력은_종류가_비면_라벨로_짐작해_정렬한다(conn):
+    """`runs.kind`가 NULL이면 `classify_run_label`로 짐작한다. 짐작 규칙을 SQL에 다시 적지 않는다."""
+    _round(conn, "sweep-9", "_05_10", {0: 60.0})
+    _round(conn, "2026-01-01 09", "_05_10", {0: 60.0})
+    _실행_시각(conn, "sweep-9", "2026-12-01 00:00:00")           # kind NULL, 더 최신
+    _실행_시각(conn, "2026-01-01 09", "2026-01-01 00:00:00")      # kind NULL, 더 오래됨
+
+    labels = list(dict.fromkeys(db.assignment_history(conn)["run_label"]))
+    assert labels == ["2026-01-01 09", "sweep-9"]
+
+
+def test_배정_이력_한_실행_안은_회차_차량_순이고_쪽_나눔과_맞는다(conn):
+    """한 실행 안은 하루 순서(회차) → 차량 순. 쪽을 넘겨도 행이 겹치거나 빠지지 않는다."""
+    for duration in ("_15_20", "_05_10", "_10_15"):
+        _round(conn, "2026-09-01 09", duration, {c: 30.0 for c in range(3)})
+    _실행_시각(conn, "2026-09-01 09", "2026-09-01 09:00:00", "plan")
+
+    full = db.assignment_history(conn)
+    assert list(dict.fromkeys(full["duration"])) == ["_05_10", "_10_15", "_15_20"]
+    for _, part in full.groupby("duration", sort=False):
+        assert part["vehicle_id"].tolist() == sorted(part["vehicle_id"])
+
+    pieces = [db.assignment_history(conn, limit=4, offset=o) for o in (0, 4, 8)]
+    keys = [(r.run_label, r.duration, r.vehicle_id) for p in pieces for r in p.itertuples()]
+    assert keys == [(r.run_label, r.duration, r.vehicle_id) for r in full.itertuples()]

@@ -75,7 +75,7 @@
       {% for r in district.rows %}
       <tr>
         <td data-label=""><b>{{ r.name }}</b></td>
-        <td class="num" data-label="작업 대여소">{{ r.worked }} / {{ r.stations }}곳</td>
+        <td class="num" data-label="작업 대여소">{{ r.worked | num }} / {{ r.stations | num }}곳</td>
         <td class="num muted" data-label="수거 · 배송">{{ r.pick }} · {{ r.drop }}대</td>
         <td class="num" data-label="불균형 (대)">{{ "%.0f" | format(r.before) }} → {{ "%.0f" | format(r.after) }}</td>
         <td class="num" data-label="완화율"><b>{% if r.cut_pct is not none %}{{ r.cut_pct }}%{% else %}-{% endif %}</b></td>
@@ -85,7 +85,7 @@
       </tbody>
       <tfoot><tr>
         <td data-label="">대전 전체</td>
-        <td class="num" data-label="작업 대여소">{{ district.total.worked }} / {{ district.total.stations }}곳</td>
+        <td class="num" data-label="작업 대여소">{{ district.total.worked | num }} / {{ district.total.stations | num }}곳</td>
         <td class="num" data-label="수거 · 배송">{{ district.total.pick }} · {{ district.total.drop }}대</td>
         <td class="num" data-label="불균형 (대)">{{ "%.0f" | format(district.total.before) }} → {{ "%.0f" | format(district.total.after) }}</td>
         <td class="num" data-label="완화율">{% if district.total.cut_pct is not none %}{{ district.total.cut_pct }}%{% else %}-{% endif %}</td>

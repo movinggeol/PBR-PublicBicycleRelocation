@@ -12,7 +12,7 @@
    화면 전체가 500으로 죽으므로 정수 표기도 결측을 먼저 거른다. #}
 {% macro whole(value, unit) -%}
   {%- if value is none -%}-
-  {%- else -%}{{ value | round(0) | int }}{{ unit }}
+  {%- else -%}{{ value | round(0) | int | num }}{{ unit }}
   {%- endif -%}
 {%- endmacro %}
 
@@ -156,7 +156,8 @@
 {% endif %}
 
 {% if trends %}
-<div class="viz-grid2">
+{# 열 수는 카드 수로 정한다(`trend_cols`): 다섯 장이 넓은 화면에서 4 + 1로 한 장이 혼자 남았다. #}
+<div class="viz-grid2 viz-cols" style="--viz-cols: {{ trend_cols }}">
   {% for t in trends %}
   <div class="card viz-card">
     <h3>{{ t.title }}</h3>
@@ -259,7 +260,7 @@
       <th scope="col" class="num col-more"><span class="tip" data-tip="한 번 방문으로 목표를 채울 수 있었던 대여소 비율입니다. 계획 전 격차로 정해지는 일감의 크기라 성과가 아닙니다.">한 번에 닿는 범위</span></th>
       <th scope="col" class="num col-more"><span class="tip" data-tip="목표까지 모자란 양의 중앙값과 최댓값입니다.">격차 (중앙/최대)</span></th>
       <th scope="col" class="num"><span class="tip" data-tip="모든 차량이 움직인 거리의 합입니다.">이동거리</span></th>
-      <th scope="col" class="num"><span class="tip" data-tip="가장 오래 걸린 차량의 작업 시간입니다. 목표를 넘으면 붉게 표시됩니다.">최장 작업</span></th>
+      <th scope="col" class="num"><span class="tip" data-tip="가장 오래 걸린 차량의 시간. 목표 초과는 ⚠">최장 작업</span></th>
       <th scope="col" class="num col-more"><span class="tip" data-tip="자체 목표 안에 작업을 끝낸 차량의 비율입니다.">목표 준수</span></th>
       <th scope="col" class="num col-more"><span class="tip" data-tip="1km 움직여 줄인 불균형 대수입니다.">km당 개선</span></th>
       {# '12.5 → 8.3시간'처럼 숫자가 둘이라 한 열로는 정렬할 수 없다. #}
@@ -341,7 +342,7 @@
       <th scope="col" class="num"><span class="tip" data-tip="비교한 달 수입니다.">월쌍</span></th>
       <th scope="col" class="num"><span class="tip" data-tip="예측이 평균 몇 대 틀렸는지입니다. 낮을수록 좋습니다.">예측 오차</span></th>
       <th scope="col" class="num"><span class="tip" data-tip="단순 예측(늘 0, 또는 전체 평균)의 오차입니다.">기준선</span></th>
-      <th scope="col" class="num"><span class="tip" data-tip="기준선보다 나은 정도입니다. 0 이하면 붉게 표시됩니다.">기준선 대비</span></th>
+      <th scope="col" class="num"><span class="tip" data-tip="기준선보다 나은 정도. 0 이하는 ⚠">기준선 대비</span></th>
       <th scope="col" class="num"><span class="tip" data-tip="목표 재고가 실제 수요를 덮은 비율입니다. 95% 근처가 정상입니다.">커버리지</span></th>
       <th scope="col" class="num"><span class="tip" data-tip="양수면 실제보다 적게 예측한 것입니다.">편향</span></th>
     </tr></thead>
