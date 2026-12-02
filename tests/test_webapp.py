@@ -4441,7 +4441,7 @@ def test_실행을_고른_지도_미리보기는_구별_표와_같은_회차다(
     미리보기는 구별 표의 회차를 따르고, 캡션과 목록에 파일 이름 대신 읽히는 회차 이름을 붙인다."""
     run = "2026-11-10 12"
     first, last = DURATIONS[0], DURATIONS[-1]
-    # 마지막 회차를 **나중에** 그렸다 — 수정 시각만 보면 그쪽이 미리보기로 뜬다.
+    # 마지막 회차를 **나중에** 그렸다. 수정 시각만 보면 그쪽이 미리보기로 뜬다.
     monkeypatch.setattr(app_module.catalog, "list_maps", lambda: _file_groups(
         {"군집": [f"clusterd_map{last} ({run}).html", f"clusterd_map{first} ({run}).html"],
          "경로": [f"vrp_map{last} ({run}).html"]}))

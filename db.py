@@ -731,7 +731,7 @@ def latest_label(conn: sqlite3.Connection, table: str,
         return row[0] if row else None
 
     # 빠른 길 (2026-12-02 실측): 큰 표에서 `SELECT DISTINCT run_label`을 하지 않고 **`runs`(수백 행)에서**
-    # 그 표에 행이 있는 실행만 `EXISTS`로 고른다 — 기본키 앞머리가 `run_label`이라 실행마다 인덱스 한 번이다.
+    # 그 표에 행이 있는 실행만 `EXISTS`로 고른다. 기본키 앞머리가 `run_label`이라 실행마다 인덱스 한 번이다.
     # `rebalance_plan`(22만 행)에서 111ms → 0.8ms, 처음 열 때는 1.16초였다. 기록 시각이 있는 실행은 아래 원래
     # 순서에서도 늘 시각이 빈 것보다 앞에 오므로, 여기서 답이 나오면 원래 쿼리와 같은 답이다. 답이 없을 때
     # (시각 모르는 옛 라벨뿐이거나 맞는 종류가 없을 때)만 원래 쿼리로 물러선다.

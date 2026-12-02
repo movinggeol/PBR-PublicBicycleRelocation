@@ -146,7 +146,7 @@ def test_기록이_있는_라벨이_없는_라벨보다_최신이다(conn):
 
 
 def _latest_label_reference(conn, table, kinds=None):
-    """1.26.484 전 `latest_label()`의 실행 라벨 갈래 사본 — 빠른 길이 같은 답을 내는지 대조한다."""
+    """1.26.485 전 `latest_label()`의 실행 라벨 갈래 사본. 빠른 길이 같은 답을 내는지 대조한다."""
     rows = conn.execute(
         f"SELECT t.run_label, r.kind FROM (SELECT DISTINCT run_label FROM {table}) t"
         " LEFT JOIN runs r ON r.run_label = t.run_label"

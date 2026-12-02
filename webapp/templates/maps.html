@@ -127,7 +127,7 @@
    iframe은 loading="lazy"다. 세 장이 각 100~800KB라 한꺼번에 받으면 화면이
    늦다 — 스크롤이 닿는 것부터 받는다. #}
 {% if group.entries %}
-{# 미리보기는 `group.preview`다 — 구별 표와 같은 회차의 지도, 없으면 가장 최근 것(app.maps_page). #}
+{# 미리보기는 `group.preview`다. 구별 표와 같은 회차의 지도, 없으면 가장 최근 것(app.maps_page). #}
 {% set newest = group.preview or group.entries[0] %}
 <figure class="map-preview">
   <iframe class="map-frame" data-map-frame loading="lazy"

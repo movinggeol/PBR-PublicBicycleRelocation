@@ -572,7 +572,7 @@ def print_status(start: clock, end: clock, interval: int,
         return (f"평일 {int((frame['요일'] == '평일').sum())}"
                 f" · 휴일 {int((frame['요일'] == '휴일').sum())}")
 
-    # 틱이 0인 날(종일 꺼져 있던 날)도 표에 행으로 있다 — 누적 일수는 받은 날만 센다.
+    # 틱이 0인 날(종일 꺼져 있던 날)도 표에 행으로 있다. 누적 일수는 받은 날만 센다.
     seen = table.loc[table["틱"] > 0]
     blank = len(table) - len(seen)
     print(f"  누적     : {len(seen)}일 · {total_ticks}틱  ({by_kind(seen)})"

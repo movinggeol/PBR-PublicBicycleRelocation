@@ -664,6 +664,19 @@ def _control(client, **params):
     return client.get("/orders/live", params={"run_label": LABEL, "duration": DURATION, **params})
 
 
+def test_한_대를_보는_대조는_요약도_그_차량이고_끄면_그_차량으로_돌아간다(client, live, no_control):
+    """V08 한 장을 보는데 위 띠가 회차 전체('대상 87곳 · 집행 불가 7')라 그 일곱이 이 차량 것으로 읽혔고,
+    '대조 끄기'는 차량을 버려 17대 전체로 돌아갔다(2026-12-02 브라우저 점검)."""
+    html = _control(client, vehicle="V01").text
+    tally = html[html.index('<div class="tally card">'):]
+    tally = tally[:600]
+    assert "V01 대상 <b>3</b>곳" in tally, tally   # V01은 세 곳, 회차 전체는 다섯 곳
+    off = [line for line in html.splitlines() if "/orders?run_label=" in line and "btn ghost" in line]
+    assert any("vehicle=V01" in line for line in off), off
+    # 차량을 안 고르면 예전처럼 회차 전체다.
+    assert "대상 <b>5</b>곳" in _control(client).text
+
+
 def test_관제가_대조하면_현장_앱이_그_재고로_판정하고_API를_다시_부르지_않는다(client, live, no_control):
     """사용자 요청(2026-11-07): *"'지금 재고와 대조하기'를 했으면 현장앱 화면에서도 그게 반영되도록 하자"*.
     예전에는 관제의 대조와 현장 앱의 재판정이 같은 규칙을 쓰면서도 서로의 결과를 몰랐다."""

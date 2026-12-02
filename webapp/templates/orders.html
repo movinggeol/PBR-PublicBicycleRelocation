@@ -340,13 +340,14 @@
 <div class="actions no-print" style="margin-bottom:var(--sp-sm)">
   <a class="btn ghost" href="/orders/live?run_label={{ run_label | urlencode }}{% if duration %}&duration={{ duration | urlencode }}{% endif %}{% if selected_vehicle %}&vehicle={{ selected_vehicle | urlencode }}{% endif %}">
     다시 조회</a>
-  <a class="btn ghost" href="/orders?run_label={{ run_label | urlencode }}{% if duration %}&duration={{ duration | urlencode }}{% endif %}">
+  {# '다시 조회'처럼 보던 차량을 지닌다. 끄면 17대 전체로 돌아가 한 대를 다시 골라야 했다(2026-12-02 점검). #}
+  <a class="btn ghost" href="/orders?run_label={{ run_label | urlencode }}{% if duration %}&duration={{ duration | urlencode }}{% endif %}{% if selected_vehicle %}&vehicle={{ selected_vehicle | urlencode }}{% endif %}">
     대조 끄기</a>
 </div>
 <p class="section-lead">계획에 든 대여소의 지금 재고입니다. 계획은 바꾸지 않습니다.</p>
 
 <div class="tally card">
-  <div>대상 <b>{{ live_summary.total }}</b>곳</div>
+  <div>{% if selected_vehicle %}{{ selected_vehicle }} {% endif %}대상 <b>{{ live_summary.total }}</b>곳</div>
   <div>그대로 가능 <b>{{ live_summary.ok }}</b></div>
   <div>수량 조정 필요 <b>{{ live_summary.warn }}</b></div>
   <div>집행 불가 <b>{{ live_summary.blocked }}</b></div>

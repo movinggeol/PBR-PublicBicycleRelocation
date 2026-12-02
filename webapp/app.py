@@ -1514,6 +1514,10 @@ def orders_live(request: Request, run_label: Optional[str] = None,
     if vehicle:
         live_sheets = [s for s in live_sheets if _sheet_name(s) == vehicle]
     context["compared_sheets"] = live_sheets
+    # 요약도 보고 있는 차량으로 좁힌다(2026-12-02 점검). V08 한 장을 보는데 위 띠가 '대상 87곳 · 집행 불가 7'
+    # 이라 그 일곱이 이 차량 것으로 읽혔다(실제는 0곳). 군집으로 가른다. 대조 표의 행이 군집을 갖고 있다.
+    if vehicle and not compared.empty and "cluster" in compared:
+        compared = compared[compared["cluster"].isin({s["cluster"] for s in live_sheets})]
     context["live_summary"] = orders.summarize(compared)
     context["checked_at"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(fetched_at))
     return templates.TemplateResponse(request, "orders.html", context)
