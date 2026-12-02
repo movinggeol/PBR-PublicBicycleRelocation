@@ -145,6 +145,42 @@ def test_기록이_있는_라벨이_없는_라벨보다_최신이다(conn):
     assert db.latest_label(conn, "pick_drop") == "2026-09-05 10"
 
 
+def _latest_label_reference(conn, table, kinds=None):
+    """1.26.484 전 `latest_label()`의 실행 라벨 갈래 사본 — 빠른 길이 같은 답을 내는지 대조한다."""
+    rows = conn.execute(
+        f"SELECT t.run_label, r.kind FROM (SELECT DISTINCT run_label FROM {table}) t"
+        " LEFT JOIN runs r ON r.run_label = t.run_label"
+        " ORDER BY COALESCE(r.created_at, '') DESC, t.run_label DESC").fetchall()
+    if not rows:
+        return None
+    if kinds:
+        for label, kind in rows:
+            if (kind or db.classify_run_label(label)) in kinds:
+                return label
+    return rows[0][0]
+
+
+def test_최신_실행_빠른_길은_옛_쿼리와_같은_답을_낸다(conn):
+    """큰 표의 `SELECT DISTINCT run_label` 대신 `runs`에서 `EXISTS`로 고른다(2026-12-02, 실DB 111ms → 0.8ms).
+    기록 시각 없는 옛 라벨 · 빈 시각 · 종류 없음 · 실험 라벨 · 표에 행이 없는 실행을 섞어 옛 쿼리와 대조한다."""
+    import random
+
+    rng = random.Random(7)
+    labels = [f"2026-0{m}-1{d} 1{h}" for m in (8, 9) for d in (1, 5) for h in (0, 8)]         + ["obs-cmp-1520", "sweep-10", "zzz-옛자료", "smoketest-a"]
+    for trial in range(40):
+        conn.execute("DELETE FROM pick_drop")
+        conn.execute("DELETE FROM runs")
+        for label in rng.sample(labels, rng.randint(0, len(labels))):
+            db.save_frame(conn, "pick_drop", _pick_drop(n=1), run_label=label, duration="_05_10")
+        for label in rng.sample(labels, rng.randint(0, len(labels))):
+            when = rng.choice(["", f"2026-09-{rng.randint(1, 28):02d} 10:00:00"])
+            kind = rng.choice([None, "plan", "experiment", "probe"])
+            conn.execute("INSERT INTO runs (run_label, created_at, kind) VALUES (?, ?, ?)",
+                         (label, when, kind))
+        for kinds in (None, ("plan",), ("experiment",), ("plan", "experiment")):
+            assert db.latest_label(conn, "pick_drop", kinds=kinds)                 == _latest_label_reference(conn, "pick_drop", kinds), (trial, kinds)
+
+
 def test_load_empty_table_returns_empty_frame(conn):
     assert db.load_frame(conn, "pick_drop").empty
 
