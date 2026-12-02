@@ -352,8 +352,11 @@
                          background: var(--c, var(--m-accent)); transition: width .25s ease; }
     .m-big { font-size: var(--m-fs-big); font-weight: 700; letter-spacing: -.6px; line-height: 1.15;
              font-variant-numeric: tabular-nums; }
-    .m-kv { display: flex; justify-content: space-between; gap: 10px; font-size: var(--m-fs-sub);
-            color: var(--m-ink-3); margin-top: var(--m-sp-xs); }
+    .m-kv { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 10px;
+            font-size: var(--m-fs-sub); color: var(--m-ink-3); margin-top: var(--m-sp-xs); }
+    /* 칸이 좁으면 낱말 중간이 아니라 묶음째 다음 줄로 넘긴다. 375px에서 '22/221'과 '대',
+       '적은'과 '쪽'이 갈라졌다(체크가 두 자리를 넘으면 생긴다). */
+    .m-kv > span { white-space: nowrap; }
     .m-kv b { color: var(--m-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
     /* 두 칸 나란히 — 진행 현황의 '대여소 기준 · 대수 기준'처럼 짝인 숫자. */
     .m-duo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--m-sp-sm); }

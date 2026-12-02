@@ -70,7 +70,7 @@
 {% include "_m_empty.html" %}
 {% elif not route %}
 <div class="m-card"><p class="empty">
-  {%- if target %}<b>{{ target }}</b>은(는) 이 회차에 배정이 없습니다. 로테이션으로 쉬는 회차일 수
+  {%- if target %}이 회차에는 <b>{{ target }}</b>의 배정이 없습니다. 로테이션으로 쉬는 회차일 수
   있습니다. 아래에서 차량을 고르거나 <a href="{{ tabs.me }}">내 차량을 바꾸세요</a>.
   {%- else %}어느 차량의 경로를 볼까요? <a href="{{ tabs.me }}">내 차량을 정해 두면</a> 이 화면이 바로
   그 차량으로 열립니다.{% endif %}</p></div>

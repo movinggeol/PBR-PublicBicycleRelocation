@@ -45,7 +45,7 @@
     <div class="value">{{ plan.finish or "-" }}</div></div>
 </div>
 <div class="m-line">
-  <p class="m-note">{% if mine %}<b>{{ mine }}</b>은(는) 이 회차에 배정이 없습니다.{% else %}회차 전체입니다.{% endif %}</p>
+  <p class="m-note">{% if mine %}이 회차에는 내 차량 <b>{{ mine }}</b>의 배정이 없습니다.{% else %}회차 전체입니다.{% endif %}</p>
   <a class="m-btn small ghost" href="{{ tabs.me }}">{% if mine %}차량 바꾸기{% else %}내 차량 고르기{% endif %}</a>
 </div>
 {% endif %}

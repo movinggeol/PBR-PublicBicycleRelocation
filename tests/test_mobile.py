@@ -407,6 +407,30 @@ def test_진행_현황은_계획_지표를_계획_지표라고_적는다(client)
     assert "이용 횟수" not in html and "신고" not in html
 
 
+def test_진행_현황_지표_이름은_성과_지표와_같다(client):
+    """같은 값을 화면마다 다르게 불렀다('목표 안 차량' 대 '시간 목표 준수', '결품(대여소·일)' 대 '결품 시간').
+    관제와 기사가 같은 숫자를 두고 다른 지표로 읽지 않게 `/kpi`의 이름을 쓴다(2026-12-02 점검)."""
+    html = client.get("/m/progress").text
+    assert '<div class="label">시간 목표 준수</div>' in html
+    assert '<div class="label">결품 시간</div>' in html
+    assert "목표 안 차량" not in html and "결품(대여소·일)" not in html
+
+
+def test_진행_카드의_보조줄은_낱말_중간에서_줄을_바꾸지_않는다(client):
+    """375px에서 체크가 두 자리를 넘으면 '22/221'과 '대', '적은'과 '쪽'이 다른 줄로 갈라졌다
+    (2026-12-02 브라우저 점검). 보조줄의 묶음은 통째로 다음 줄로 넘어가야 한다."""
+    html = client.get("/m/progress").text
+    assert ".m-kv > span { white-space: nowrap; }" in html
+    kv = html[html.index(".m-kv {"):]
+    assert "flex-wrap: wrap" in kv[:kv.index("}")]
+
+
+def test_배정_없는_차량_안내는_조사를_괄호로_붙이지_않는다(client):
+    """'V09은(는)'처럼 조사를 괄호로 둘 다 적으면 기계가 만든 문장으로 읽힌다(2026-12-02 점검)."""
+    for path in ("/m/route?vehicle=V09",):
+        assert "은(는)" not in client.get(path).text
+
+
 def test_탭은_주소에_있던_실행만_싣고_다닌다(client):
     """base.html 3단 내비와 같은 규칙 — 고른 값을 늘 박으면 새 계획이 나와도 옛 계획에 묶인다."""
     html = client.get("/m").text
