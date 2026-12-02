@@ -1654,6 +1654,20 @@ def test_탭_막대는_좁은_화면에서만_서고_문서_끝을_가리지_않
         assert "tabbar" not in block, "탭 막대 규칙이 @media 안에도 있다"
 
 
+def test_좁은_화면_타일_값은_숫자와_단위_사이에서_꺾지_않는다():
+    """390px `/vehicles`의 '차량 간 작업량 차이'가 '1시간 41분 42'와 '초'로 갈렸다(2026-12-02 점검).
+    주석은 '공백에서 줄을 바꾼다'고 했지만 한글 기본 줄바꿈은 숫자와 단위 사이도 끊는다."""
+    import re
+    from pathlib import Path
+
+    from webapp import app as webapp_app
+
+    css = (Path(webapp_app.__file__).parent / "templates" / "base.html").read_text(
+        encoding="utf-8")
+    rule = re.search(r"\[data-narrow\] \.tile \.value \{([^}]*)\}", css)
+    assert rule and "word-break: keep-all" in rule.group(1), "타일 값이 '42'와 '초'로 갈린다"
+
+
 def test_표_팝업_바닥_판은_화면_폭을_다_쓴다():
     """좁은 화면의 바닥 판은 `left: 0; right: 0`인데 기본 규칙의 폭 상한
     (`min(560px, 100vw - 2*sp-md)`)을 풀지 않아 430px 화면에서 396px로 섰다 —
