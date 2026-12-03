@@ -319,6 +319,18 @@ def test_잘못된_포트로_띄우면_변수_이름을_한_줄로_알리고_멈
     assert "같은 와이파이" not in done.stdout, "서버를 띄우려 했다"
 
 
+def test_가상환경_밖의_python으로_띄우면_알린다(tmp_path):
+    """2026-12-03 점검: 서버가 시스템 Python 3.14로 떠 있었는데 아무 안내가 없었다. 패키지가 있으면
+    `check_dependencies()`는 통과하므로, 저장소에 `.venv`가 있고 그 밖에서 띄웠을 때 한 줄로 알린다."""
+    from webapp import __main__ as entry
+
+    (tmp_path / ".venv").mkdir()
+    notice = entry.venv_notice("C:/py314", "C:/py314", tmp_path)
+    assert notice and ".venv" in notice, "가상환경 밖인데 알리지 않는다"
+    assert entry.venv_notice("C:/repo/.venv", "C:/py314", tmp_path) is None   # 가상환경 안
+    assert entry.venv_notice("C:/py314", "C:/py314", tmp_path / "없음") is None  # .venv가 없는 PC
+
+
 def test_웹_진입점에_날것_정수_파싱이_남지_않는다():
     from pathlib import Path
 

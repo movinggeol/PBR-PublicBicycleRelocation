@@ -29,6 +29,21 @@ def check_dependencies() -> None:
         raise SystemExit(1)
 
 
+def venv_notice(prefix: str, base_prefix: str, root) -> str | None:
+    """저장소에 `.venv`가 있는데 그 밖의 python으로 띄웠으면 알리는 한 줄, 아니면 None.
+
+    `check_dependencies()`는 패키지가 **없을 때**만 멈춘다. 시스템 python에 같은 이름의 패키지가 다른
+    판으로 깔려 있으면 조용히 그대로 뜬다. 2026-12-03 점검에서 VS Code 터미널의 `python -m webapp`이
+    시스템 Python 3.14로 떠 있었다(`requirements.txt`의 판을 보장하지 않는다). 멈추지는 않고 알리기만 한다.
+    """
+    from pathlib import Path
+    venv = Path(root) / ".venv"
+    if prefix != base_prefix or not venv.is_dir():
+        return None
+    return (r"[안내] 가상환경 밖의 python으로 띄웠습니다. 패키지 판이 requirements.txt와 다를 수 있습니다."
+            r" 가상환경으로 실행: .\.venv\Scripts\python.exe -m webapp")
+
+
 def read_port() -> int:
     """`PBR_PORT`(기본 8000)를 읽는다. 잘못된 값이면 **변수 이름을 밝힌** `ValueError`다.
 
@@ -61,6 +76,10 @@ if __name__ == "__main__":
                             description="웹 대시보드를 0.0.0.0:8000에 띄운다(같은 와이파이에서도 열린다). "
                                         "PBR_PORT로 포트를, PBR_READONLY=1로 열람 전용을 고른다.").parse_args()
     check_dependencies()
+    from pathlib import Path
+    notice = venv_notice(sys.prefix, sys.base_prefix, Path(__file__).resolve().parents[1])
+    if notice:
+        print(notice, file=sys.stderr)
     try:
         port = read_port()
     except ValueError as err:               # 변수 이름이 든 문구, 트레이스백 없이 한 줄로
