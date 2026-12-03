@@ -549,6 +549,27 @@ def test_순서를_건너뛴_체크로_적재가_음수가_되지_않는다():
     assert judged[3]["status"] == "가능" and judged[3]["load"] == 3
 
 
+def test_같은_대여소를_두_번_수거하면_지금_재고를_나눠_센다():
+    """`planned_work`는 (대여소, 동작)으로 묶어 A의 3대 · 4대를 7대 한 줄로 대조한다. 그 '5대 가능'을
+    방문마다 그대로 쓰면 재고 5대인 A에서 10대를 싣고 B에 7대를 다 내린다고 셌다(2026-12-03 점검)."""
+    route = _stops((1, "A", "pick", 3), (2, "A", "pick", 4), (3, "B", "drop", 7), (4, "D", "return", 0))
+    planned = pd.DataFrame([
+        {"station_id": "A", "station_name": "A", "cluster": 0, "seq": 1, "parking_lot": 10, "stock": 7,
+         "need": 7, "action": "pick"},
+        {"station_id": "B", "station_name": "B", "cluster": 0, "seq": 3, "parking_lot": 20, "stock": 0,
+         "need": 7, "action": "drop"}])
+    judged = {r["no"]: r for r in orders.rejudge_route(route, orders.compare_stock(planned, _live(A=5, B=0)))}
+    assert judged[1]["status"] == "가능" and judged[1]["possible"] == 3
+    assert judged[2]["status"] == "부족" and judged[2]["possible"] == 2, judged[2]
+    assert "다른 방문" in judged[2]["note"]
+    assert judged[2]["load"] == 5, "재고 5대인 곳에서 5대보다 많이 실었다고 센다"
+    assert judged[3]["status"] == "부족" and judged[3]["possible"] == 5
+
+    # 한 번만 들르는 곳은 예전과 같다(대여소 단위 판정을 그대로 쓴다).
+    single = {r["no"]: r for r in orders.rejudge_route(ROUTE, orders.compare_stock(_work(ROUTE), _live(A=2, B=1, C=3)))}
+    assert single[1]["status"] == "부족" and "5대 중 2대" in single[1]["note"]
+
+
 # ─────────────── 계획 밖의 가까운 대여소 (1.26.444) ───────────────
 # 사용자 결정(2026-11-18) *'더 가벼운 대안으로 간다'*: 작업 중 대조에서 같은 군집에 여유가 없으면 계획을 다시 풀지
 # 않고 **계획 밖의 가까운 대여소 한 곳**을 권한다(회차 중간 재계획은 작업 직전 계획에서 이득이 없었다, 65장 D안).

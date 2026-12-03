@@ -557,6 +557,11 @@ def rejudge_route(stops: list, compared: pd.DataFrame, done=()) -> list:
     - 배송은 `min(내려놓을 수 있는 대수, 지금 적재)`. 적재가 모자라 덜 내리게 되면 판정을
       **부족**(0대면 불가)으로 바꾸고 까닭을 적는다.
 
+    - 같은 대여소에 같은 동작으로 **두 번 이상** 들르면(분할 방문) `compare_stock()`의 행은 그 방문들의
+      합계다(`planned_work`가 (대여소, 동작)으로 묶는다). 그 `possible`을 방문마다 그대로 쓰면 재고 5대인
+      곳에서 3대 · 4대를 각각 '5대 가능'으로 보아 10대를 싣는다고 셌다(2026-12-03 점검, 최신 계획의 회차마다
+      1~3곳). 합계 `possible`을 순서대로 **나눠 쓰고**, 모자라는 방문은 판정을 다시 적는다.
+
     반환: 남은 방문지마다 {no, status, note, advice, live_stock, planned_stock, delta, need,
     possible, load} — `load`는 그곳을 지난 뒤의 예상 적재. 끝낸 곳은 `status="완료"`만,
     차고지 복귀는 넣지 않는다. **저장하지 않는 순수 계산이다.**
@@ -571,6 +576,14 @@ def rejudge_route(stops: list, compared: pd.DataFrame, done=()) -> list:
         load += s["qty"] if s["action"] == "pick" else -s["qty"]
     load = max(load, 0)     # 순서를 건너뛰어 체크하면 음수가 될 수 있다 — 빈 차로 본다
 
+    # 남은 방문 가운데 같은 (대여소, 동작)이 몇 번인가, 그리고 그 합계 몫이 얼마 남았나.
+    visits: dict = {}
+    for s in stops:
+        if s["action"] != "return" and s["no"] not in done:
+            key = (s["station_id"], s["action"])
+            visits[key] = visits.get(key, 0) + 1
+    share = {key: _plain(row.get("possible")) for key, row in by_key.items()}
+
     out = []
     for s in stops:
         if s["action"] == "return":
@@ -578,12 +591,25 @@ def rejudge_route(stops: list, compared: pd.DataFrame, done=()) -> list:
         if s["no"] in done:
             out.append({"no": s["no"], "status": "완료"})
             continue
-        row = by_key.get((s["station_id"], s["action"]), {})
+        key = (s["station_id"], s["action"])
+        row = by_key.get(key, {})
         need = int(s["qty"])
         possible = _plain(row.get("possible"))
         status = row.get("status") or "확인 불가"
         note = row.get("note") or ("타슈 API에 이 대여소가 없습니다" if not row else "")
         advice = row.get("advice") or ""
+        if visits.get(key, 0) > 1 and possible is not None:
+            possible = min(need, share[key])
+            share[key] -= possible
+            verb = "실을" if s["action"] == "pick" else "내려놓을"
+            if possible >= need:
+                status, note = "가능", ""
+            elif possible > 0:
+                status = "부족" if s["action"] == "pick" else "넘침"
+                note = f"같은 대여소의 다른 방문 몫을 빼면 {need}대 중 {possible}대만 {verb} 수 있습니다"
+            else:
+                status = "불가"
+                note = f"같은 대여소의 다른 방문이 {verb} 수 있는 몫을 다 씁니다"
 
         if s["action"] == "pick":
             load += possible if possible is not None else need
