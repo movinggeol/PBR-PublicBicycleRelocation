@@ -749,8 +749,8 @@ python tools\merge_stock.py D:\다른PC\재고이력\
 
 ```powershell
 # 1. 코드 — git이 나른다
-git clone https://github.com/movinggeol/PBR-PublicBicycleRelocation-.git
-cd PBR-PublicBicycleRelocation-
+git clone https://github.com/movinggeol/PBR-PublicBicycleRelocation.git
+cd PBR-PublicBicycleRelocation
 
 # 2. 가상환경 — 각 PC에서 새로 만든다 (2장)
 py -m venv .venv

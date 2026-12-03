@@ -1029,8 +1029,8 @@ python -m venv .venv
 git은 **코드만** 나릅니다. `data/`·`.env`는 `.gitignore`에 있어 따라오지 않습니다.
 
 ```powershell
-git clone https://github.com/movinggeol/PBR-PublicBicycleRelocation-.git
-cd PBR-PublicBicycleRelocation-
+git clone https://github.com/movinggeol/PBR-PublicBicycleRelocation.git
+cd PBR-PublicBicycleRelocation
 py -m venv .venv
 .\.venv\Scripts\pip install -r requirements.txt
 ```
