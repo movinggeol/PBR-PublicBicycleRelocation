@@ -1227,9 +1227,8 @@ sigma를 키우면 커버리지는 저절로 오르므로, 이걸 걸러내지 �
    - **외래키 미선언** — 이중 기록 중이라 일부러 안 걸었다(DB 기록 실패가 연쇄 실패가
      되면 안 됨). CSV를 정본에서 내리는 5단계에서 `runs` 부모 + `ON DELETE CASCADE`로
      선언 검토. 지금 `PRAGMA foreign_keys=ON`은 선언된 FK가 없어 무동작이다.
-   - **`idx_metrics_run` 중복** — `metrics`의 PK `(run_label, duration, station_id)`가
-     만드는 자동 인덱스의 왼쪽 접두사와 같다(`EXPLAIN QUERY PLAN`으로 확인).
-     지워도 조회 계획이 같고 쓰기 비용만 줄지만, 이득이 미미해 보류.
+   - ~~**`idx_metrics_run` 중복**~~ → 걷음(1.26.493, 사용자 승인). `metrics`의 PK
+     `(run_label, duration, station_id)`가 만드는 자동 인덱스의 왼쪽 접두사와 같았다.
    - ~~**마이그레이션 장치 없음**~~ → 해소(1.13.1). `init_schema()`가 `migrate_schema()`로
      빠진 컬럼을 `ALTER TABLE ADD COLUMN` 한다. 1.10.0 이전 DB에서 `kpi_summary`의
      `stockout_hours_*`가 없어 지표가 조용히 안 쌓이던 문제가 사라졌다.

@@ -145,6 +145,21 @@ def test_기록이_있는_라벨이_없는_라벨보다_최신이다(conn):
     assert db.latest_label(conn, "pick_drop") == "2026-09-05 10"
 
 
+def test_기본_키와_겹치는_지표_색인은_걷는다(tmp_path):
+    """`idx_metrics_run(run_label, duration)`은 기본 키 색인의 앞부분이라 같은 조회를 이미 맡는다(2026-12-03).
+    옛 DB에 남은 것도 다음 연결에서 걷히고, 회차 조회는 기본 키 색인을 탄다."""
+    path = tmp_path / "t.db"
+    with db.session(path) as conn:
+        conn.execute("CREATE INDEX idx_metrics_run ON metrics(run_label, duration)")   # 옛 DB 흉내
+        conn.commit()
+    with db.session(path) as conn:
+        names = {r[1] for r in conn.execute("PRAGMA index_list('metrics')")}
+        assert "idx_metrics_run" not in names, "옛 DB의 겹치는 색인이 남았다"
+        plan = " ".join(str(r[-1]) for r in conn.execute(
+            "EXPLAIN QUERY PLAN SELECT * FROM metrics WHERE run_label = ? AND duration = ?", ("a", "b")))
+        assert "sqlite_autoindex_metrics_1" in plan, plan
+
+
 def _latest_label_reference(conn, table, kinds=None):
     """1.26.485 전 `latest_label()`의 실행 라벨 갈래 사본. 빠른 길이 같은 답을 내는지 대조한다."""
     rows = conn.execute(

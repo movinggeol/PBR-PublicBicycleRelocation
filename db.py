@@ -482,7 +482,10 @@ CREATE TABLE IF NOT EXISTS stockout_calibration (
 
 CREATE INDEX IF NOT EXISTS idx_rental_station ON rental_history(rent_station);
 CREATE INDEX IF NOT EXISTS idx_pick_drop_cluster ON pick_drop(run_label, duration, cluster);
-CREATE INDEX IF NOT EXISTS idx_metrics_run ON metrics(run_label, duration);
+-- idx_metrics_run(run_label, duration)은 기본 키(run_label, duration, station_id)의 앞부분과 같아 같은 조회를
+-- 기본 키 색인이 맡는다. 쓰기마다 색인 둘을 고치던 것을 걷는다(2026-12-03, 사용자 승인). 되돌리기:
+--   CREATE INDEX idx_metrics_run ON metrics(run_label, duration);
+DROP INDEX IF EXISTS idx_metrics_run;
 CREATE INDEX IF NOT EXISTS idx_stock_history_station ON stock_history(station_id, observed_at);
 """
 

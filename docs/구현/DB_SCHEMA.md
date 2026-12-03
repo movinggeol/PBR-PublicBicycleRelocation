@@ -686,7 +686,7 @@ step4의 결품은 순수요로 **복원**한 값이라 재고 0에서 잘려 �
 | `idx_pick_drop_cluster` | `pick_drop(run_label, duration, cluster)` | 군집으로 좁히는 조회. PK가 `(…, station_id)`라 `cluster`는 PK 인덱스로 못 탐 |
 | `idx_assignment_vehicle` | `vehicle_assignment(vehicle_id)` | 차량 1대의 전체 이력. PK 선두가 `run_label`이라 필요 |
 | `idx_stock_history_station` | `stock_history(station_id, observed_at)` | 대여소 1곳의 시간 추이. PK 선두가 `observed_at`이라 필요 |
-| `idx_metrics_run` | `metrics(run_label, duration)` | **PK 자동 인덱스와 중복** (아래 참고) |
+| ~~`idx_metrics_run`~~ | `metrics(run_label, duration)` | **PK 자동 인덱스와 중복이라 걷었다**(1.26.493, 아래 참고) |
 
 복합 PK를 선언하면 SQLite가 자동으로 `sqlite_autoindex_<table>_1`을 만들고,
 **왼쪽 접두사 조회에 그대로 쓰입니다.** `metrics`의 PK는
@@ -700,9 +700,9 @@ SEARCH metrics USING INDEX idx_metrics_run (run_label=? AND duration=?)
 SEARCH metrics USING INDEX sqlite_autoindex_metrics_1 (run_label=? AND duration=?)
 ```
 
-같은 계획으로 떨어집니다. **지워도 성능이 같고 쓰기 비용만 줄지만**, 실측 이득이
-미미하고 스키마 변경은 위험 대비 효용이 낮아 지금은 그대로 뒀습니다
-([TODO.md](../기록/TODO.md)에 기록).
+같은 계획으로 떨어집니다. 지워도 성능이 같고 쓰기 비용만 줄어, 사용자 승인을 받아
+1.26.493에 걷었습니다. `SCHEMA`의 `DROP INDEX IF EXISTS idx_metrics_run`이 옛 DB에서도 다음
+연결 때 지웁니다. 되돌리기: `CREATE INDEX idx_metrics_run ON metrics(run_label, duration);`
 `idx_pick_drop_cluster`는 `cluster`가 PK에 없으므로 **중복이 아닙니다.**
 
 ---
