@@ -138,7 +138,7 @@
   <figcaption class="hint">
     {% if selected_run %}이 실행의 {% if newest.round_label %}<b>{{ newest.round_label }}</b> · {% endif %}<b>{{ newest.name }}</b>
     {%- else %}가장 최근에 그린 {% if newest.round_label %}<b>{{ newest.round_label }}</b> · {% endif %}<b>{{ newest.name }}</b>{% if newest.run_label %} · 실행 <a href="/maps?run_label={{ newest.run_label | urlencode }}">{{ newest.run_label }}</a>{% endif %}{% endif %}
-    · {{ newest.mtime }}
+    · {{ newest.mtime }}{% if newest.redrawn %} (다시 그림 {{ newest.redrawn }}){% endif %}
     · <span class="keep-links"><a href="/view/{{ newest.relpath | urlencode }}">크게 보기</a>
     · <a href="/files/{{ newest.relpath | urlencode }}" target="_blank">새 창 ↗</a></span>
   </figcaption>
@@ -162,7 +162,7 @@
     <tr data-page-item="{{ loop.index0 }}">
       <td class="wrap" data-label="">{% if e.round_label %}<b>{{ e.round_label }}</b> · {% endif %}{{ e.name }}
         {%- if e.stale %} <span class="hint" title="그린 뒤 범례·색 코드가 바뀌었습니다">· 낡음</span>{% endif %}</td>
-      <td class="muted" data-label="수정 시각">{{ e.mtime }}</td>
+      <td class="muted" data-label="수정 시각">{{ e.mtime }}{% if e.redrawn %}<br><span class="hint">다시 그림 {{ e.redrawn }}</span>{% endif %}</td>
       <td class="num muted" data-label="크기">{{ e.size_kb | num }} KB</td>
       <td data-label="열기">
         <a href="/view/{{ e.relpath | urlencode }}">여기서 보기</a> ·

@@ -4449,6 +4449,32 @@ def test_지도_미리보기는_어느_실행의_것인지_밝힌다(client, mon
     assert "가장 최근에 그린" in caption and f">{run}</a>" in caption, caption
 
 
+def test_다시_그린_지도는_그_시각을_함께_보인다(client, monkeypatch, tmp_path):
+    """`redraw_maps.py`는 수정 시각을 원래 실행 시각으로 되돌려(1.26.107) 화면만 봐서는 오늘 다시
+    그렸는지 알 수 없었다(2026-12-03 점검, TMAP 158건으로 다시 그린 뒤에도 '11-10 00:08'). 그 폴더의
+    기록(`.redrawn.json`)을 읽어 목록과 캡션에 '다시 그림'을 붙인다. 기록이 없으면 붙이지 않는다."""
+    from webapp import catalog
+
+    drawn = tmp_path / "vrp_map_05_10 (r).html"
+    drawn.write_text("x", encoding="utf-8")
+    catalog.record_redrawn(drawn, "2026-12-03 22:40")
+    catalog.record_redrawn(tmp_path / "다른.html", "2026-12-03 22:41")
+    assert catalog.redrawn_times(tmp_path) == {drawn.name: "2026-12-03 22:40", "다른.html": "2026-12-03 22:41"}
+    (tmp_path / "깨짐").mkdir()
+    (tmp_path / "깨짐" / catalog.REDRAWN_LOG).write_text("{깨진", encoding="utf-8")
+    assert catalog.redrawn_times(tmp_path / "깨짐") == {}, "기록이 깨지면 화면이 죽지 말고 비워야 한다"
+
+    run = "2026-11-10 12"
+    groups = _file_groups({"경로": [f"vrp_map_05_10 ({run}).html", f"vrp_map_10_15 ({run}).html"]})
+    groups[0]["entries"][0]["redrawn"] = "2026-12-03 22:40"
+    monkeypatch.setattr(app_module.catalog, "list_maps", lambda: groups)
+    monkeypatch.setattr(app_module.store, "run_labels",
+                        lambda: pd.DataFrame({"run_label": [run], "period": ["26년 03월"]}))
+    html = client.get("/maps").text
+    assert html.count("다시 그림 2026-12-03 22:40") == 2, "목록과 캡션 둘 다에 있어야 한다"
+    assert html.count("다시 그림") == 2, "기록이 없는 지도에도 붙었다"
+
+
 def test_실행을_고른_지도_미리보기는_구별_표와_같은_회차다(client, monkeypatch):
     """실행을 고르고 회차를 안 고르면 구별 표는 첫 회차인데, 미리보기 지도는 분류마다 가장 늦게 그린
     것이라 한 화면에 회차 셋(출근 표 · 옛 야간 군집 · 낮 경로)이 섞였다(2026-12-02 브라우저 점검).

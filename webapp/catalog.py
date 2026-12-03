@@ -191,6 +191,34 @@ def _stamp_of_file(path: Path) -> Optional[str]:
     return found
 
 
+# 다시 그린 시각의 기록. 지도와 같은 폴더에 둔다(파일 이름 → 'YYYY-MM-DD HH:MM').
+# `tools/redraw_maps.py`는 수정 시각을 원래 실행 시각으로 되돌리므로(1.26.107, 최신 순서를 지키려고),
+# 화면이 그 시각만 보이면 오늘 다시 그렸는지 알 수 없었다(2026-12-03 점검).
+REDRAWN_LOG = ".redrawn.json"
+
+
+def redrawn_times(directory: Path) -> Dict[str, str]:
+    """그 폴더의 다시 그린 시각 기록. 없거나 깨졌으면 빈 사전이다(화면은 그 칸을 비운다)."""
+    import json
+    try:
+        data = json.loads((Path(directory) / REDRAWN_LOG).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def record_redrawn(path: Path, when: Optional[str] = None) -> None:
+    """`path`를 다시 그렸다고 그 폴더의 기록에 적는다. 같은 파일은 마지막 시각으로 덮는다."""
+    import json
+    path = Path(path)
+    log = redrawn_times(path.parent)
+    log[path.name] = when or time.strftime("%Y-%m-%d %H:%M")
+    target = path.parent / REDRAWN_LOG
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(log, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
+    os.replace(tmp, target)
+
+
 def list_maps() -> List[Dict]:
     """지도 목록. 각 항목에 **낡았는지**(`stale`)를 함께 싣는다.
 
@@ -200,13 +228,18 @@ def list_maps() -> List[Dict]:
       `None`   도장 이전에 그린 산출물이라 **알 수 없다**(모른다고 말한다)
     """
     groups = _scan(MAP_CATEGORIES)
+    logs: Dict[Path, Dict[str, str]] = {}
     for group, (_title, subdir, _pattern) in zip(groups, MAP_CATEGORIES):
         drawer = MAP_DRAWERS.get(subdir)
         current = mapviz.source_stamp(str(drawer)) if drawer else None
         stale_count = 0
         for entry in group["entries"]:
-            stamp = _stamp_of_file(DATA_ROOT / entry["relpath"])
+            file_path = DATA_ROOT / entry["relpath"]
+            stamp = _stamp_of_file(file_path)
             entry["stamp"] = stamp
+            if file_path.parent not in logs:
+                logs[file_path.parent] = redrawn_times(file_path.parent)
+            entry["redrawn"] = logs[file_path.parent].get(entry["name"])
             entry["stale"] = None if (stamp is None or current is None) \
                 else stamp != current
             if entry["stale"]:

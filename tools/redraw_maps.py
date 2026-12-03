@@ -43,7 +43,8 @@
 
     python tools/redraw_maps.py --dry-run          # 무엇을 다시 그릴지만 본다
     python tools/redraw_maps.py                    # 가장 최근 실행
-    python tools/redraw_maps.py --all              # 남아 있는 것 전부
+    python tools/redraw_maps.py --all              # 남아 있는 것 전부(운영 계획이 먼저)
+    python tools/redraw_maps.py --all --plans-only --with-route  # 운영 계획만, 경로 지도까지
     python tools/redraw_maps.py --run-label "obs-cmp-1520"
     python tools/redraw_maps.py --all --with-route # 경로 지도까지 (TMAP 호출)
 
@@ -263,6 +264,31 @@ def available() -> list:
     return found
 
 
+def run_kinds() -> dict:
+    """{run_label: 실행 종류}. `runs.kind`가 비면 라벨로 짐작한다(`db.classify_run_label`).
+
+    DB를 못 읽으면 빈 사전이다. 그러면 `plans_first()`가 아무것도 앞으로 당기지 않아 예전 순서가 된다.
+    """
+    try:
+        import db
+        with db.session() as conn:
+            rows = conn.execute("SELECT run_label, kind FROM runs").fetchall()
+        return {label: (kind or db.classify_run_label(label)) for label, kind in rows}
+    except Exception as err:      # noqa: BLE001  DB가 없어도 CSV만으로 돌아야 한다
+        print(f"[경고] runs DB 조회 실패: {type(err).__name__}: {err}")
+        return {}
+
+
+def plans_first(found: list, kinds: dict) -> list:
+    """운영 계획(`kind == 'plan'`)을 앞에 둔다. 같은 종류 안에서는 `available()`의 최신순을 지킨다.
+
+    2026-12-03에 `--all --with-route`가 약 2,519건(실험 sweep 회차까지)을 요구했다. 일일 한도는
+    합쳐 170건이라, 파일 시각 순서로 그리면 한도를 실험 지도에 먼저 쓰고 현장이 보는 계획 지도는
+    낡은 채 남을 수 있었다. 그날은 계획 여섯 개를 손으로 골라 돌렸다.
+    """
+    return sorted(found, key=lambda row: 0 if kinds.get(row[0]) == "plan" else 1)
+
+
 # 자식 프로세스가 실행할 본문. 지도 함수만 부르고 **DB를 건드리지 않는다.**
 _CHILD = """
 import sys
@@ -384,12 +410,17 @@ def _keep_mtime(target: Path, source: Path) -> None:
 
     stat = source.stat()
     _os.utime(target, (stat.st_atime, stat.st_mtime))
+    # 시각을 되돌리면 오늘 다시 그린 사실이 사라진다 — 따로 적어 `/maps`가 보이게 한다(2026-12-03).
+    from webapp.catalog import record_redrawn
+    record_redrawn(target)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="계산은 그대로 두고 지도만 다시 그린다")
     parser.add_argument("--run-label", help="이 실행만 (기본: 가장 최근 실행)")
     parser.add_argument("--all", action="store_true", help="남아 있는 것 전부")
+    parser.add_argument("--plans-only", action="store_true",
+                        help="--all과 함께: 운영 계획 실행만(실험 · 수집 제외). --all만 줘도 계획이 먼저다")
     parser.add_argument("--dry-run", action="store_true", help="목록만 보고 그리지 않는다")
     parser.add_argument("--with-route", action="store_true",
                         help="경로 지도(step3)까지 그린다 — TMAP을 실제로 부른다"
@@ -417,7 +448,10 @@ def main() -> int:
                 print(f"  - {label}")
             return 1
     elif args.all:
-        targets = found
+        kinds = run_kinds()
+        targets = plans_first(found, kinds)
+        if args.plans_only:
+            targets = [row for row in targets if kinds.get(row[0]) == "plan"]
     else:
         newest = found[0][0]
         targets = [row for row in found if row[0] == newest]

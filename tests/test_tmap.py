@@ -763,6 +763,27 @@ def test_다시그리기는_step3가_저장하지_않았으면_옛_파일이_있
     assert err.value.calls == 3, "쓴 호출 수를 잃으면 예산 계산이 틀린다"
 
 
+def test_전부_다시그리기는_운영_계획을_먼저_그리고_계획만도_고를_수_있다(monkeypatch, tmp_path, capsys):
+    """2026-12-03: `--all --with-route`가 약 2,519건을 요구해, 파일 시각 순서대로면 하루 한도를 실험
+    sweep 지도에 먼저 썼다. 계획을 앞에 두고(종류 안에서는 최신순 유지), `--plans-only`로 계획만 고른다."""
+    import sys
+    import tools.redraw_maps as redraw_maps
+
+    found = [("sweep-12", "_05_10", tmp_path / "a.csv"), ("2026-11-10 12", "_05_10", tmp_path / "b.csv"),
+             ("obs-1", "_10_15", tmp_path / "c.csv"), ("2026-11-09 23", "_05_10", tmp_path / "d.csv")]
+    kinds = {"sweep-12": "experiment", "2026-11-10 12": "plan", "obs-1": "collect", "2026-11-09 23": "plan"}
+    order = [row[0] for row in redraw_maps.plans_first(found, kinds)]
+    assert order == ["2026-11-10 12", "2026-11-09 23", "sweep-12", "obs-1"], order
+    assert [row[0] for row in redraw_maps.plans_first(found, {})] == [row[0] for row in found],         "종류를 모르면 예전 순서를 지켜야 한다"
+
+    monkeypatch.setattr(redraw_maps, "available", lambda: found)
+    monkeypatch.setattr(redraw_maps, "run_kinds", lambda: kinds)
+    monkeypatch.setattr(sys, "argv", ["redraw_maps.py", "--all", "--plans-only", "--dry-run"])
+    assert redraw_maps.main() == 0
+    out = capsys.readouterr().out
+    assert "2026-11-10 12 _05_10" in out and "sweep-12" not in out and "obs-1" not in out
+
+
 # ---- 숫자 환경변수는 잘못된 값에서 변수 이름을 밝히고 멈춘다 (2026-12-02 점검) ----
 
 @pytest.mark.parametrize("name, bad", [

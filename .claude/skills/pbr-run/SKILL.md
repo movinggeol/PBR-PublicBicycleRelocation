@@ -31,7 +31,7 @@ description: PBR 프로젝트의 앱을 실제로 띄우고 조작해 변경이 
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
-**테스트 1562개 수집 · 실패 0이 기준선이다**(이 숫자는 `tools/check_consistency.py`가 대조한다). cbcbox 미설치·산출물 없음 같은 환경 차이로
+**테스트 1564개 수집 · 실패 0이 기준선이다**(이 숫자는 `tools/check_consistency.py`가 대조한다). cbcbox 미설치·산출물 없음 같은 환경 차이로
 몇 개는 skip된다. 여기서 깨지면 아래로 내려가지 마라.
 
 ---
@@ -401,7 +401,8 @@ with sync_playwright() as p:
 
 ```powershell
 .\.venv\Scripts\python.exe tools\redraw_maps.py --dry-run --all --with-route  # 얼마나 부를지 먼저 본다
-.\.venv\Scripts\python.exe tools\redraw_maps.py --all --with-route            # 실제로 그린다
+.\.venv\Scripts\python.exe tools\redraw_maps.py --all --with-route            # 실제로 그린다(운영 계획이 먼저)
+.\.venv\Scripts\python.exe tools\redraw_maps.py --all --plans-only --with-route  # 운영 계획만(1.26.491)
 ```
 
 `--with-route`가 없으면 **군집·불균형만** 그리고 경로 지도는 낡은 채로 남는다
