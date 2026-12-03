@@ -22,6 +22,9 @@ ML 14번(`experiments/structure/target_forecast.py`)은 GBM이 모든 조합에�
 - 마지막 관측이 `STALE_MINUTES`보다 오래됐으면 목록을 내지 않는다 — 수집이 멈춘 채 옛 재고로 '예상'을 내면 틀린 곳으로
   차를 보낸다(이 PC는 2026-09-30부터 여러 번 꺼져 있었다).
 - τ의 회차 · 요일 구분에 맞는 계획이 없으면 목표 재고를 모르므로 목록을 내지 않는다.
+  단 밤 두 회차(`_20_24` · `_00_05`)는 1.26.410 전의 **옛 20~05시 회차 계획**이 같은 시간을 덮으므로 그 목표 재고로
+  물러서고, 화면에 그렇다고 밝힌다(`fallback`). 2026-12-03 점검에서 평일 밤 회차 계획이 하나도 없어 23시 이후
+  이 화면이 늘 빈 채였다(옛 야간 계획은 평일 · 휴일 모두 있다).
 
 타슈 API는 부르지 않는다 — 재고는 수집기가 쌓은 `stock_history`의 마지막 틱이다.
 """
@@ -42,6 +45,9 @@ from project_config import (
     duration_at, holiday_mask,
 )
 from webapp import store
+
+# 계획이 없을 때 목표 재고를 빌려 올 옛 회차 — 같은 밤 시간을 덮는다(1.26.410 전의 `_20_05`).
+NIGHT_FALLBACK = {"_20_24": "_20_05", "_00_05": "_20_05"}
 
 HORIZONS = (1, 3)                 # 시간 — ML 14번이 잰 두 지평만 연다
 STALE_MINUTES = 60                # 마지막 관측이 이보다 오래되면 목록을 내지 않는다
@@ -97,7 +103,7 @@ def context(hours: int = 1, *, now: Optional[datetime] = None) -> dict:
     now = pd.Timestamp(now or datetime.now())
     ctx = {"hours": hours, "horizons": HORIZONS, "limit": TOP_STATION_LIMIT, "threshold": REBAL_MIN_QTY,
            "validated": VALIDATED_TOP50[hours], "error": None, "plan_missing": False, "stale": None,
-           "pick": [], "drop": [], "pick_total": 0, "drop_total": 0}
+           "pick": [], "drop": [], "pick_total": 0, "drop_total": 0, "fallback": None}
     last, stock = store.latest_stock_tick()
     if last is None or stock.empty:
         ctx["error"] = "수집한 재고가 없습니다."
@@ -116,6 +122,15 @@ def context(hours: int = 1, *, now: Optional[datetime] = None) -> dict:
     start_day = tau.normalize() - pd.Timedelta(days=1) if duration == "_20_05" and tau.hour < 5 else tau.normalize()
     holiday = bool(np.asarray(holiday_mask(pd.Series([start_day])), dtype=bool)[0])
     target, label, period = store.latest_plan_targets("holiday" if holiday else "weekday", duration)
+    if target is None and duration in NIGHT_FALLBACK:
+        # 옛 회차는 **시작한 날**(새벽이면 전날)의 요일 구분으로 세웠다. 흐름(`mu`)은 τ의 요일 구분 그대로 둔다.
+        legacy = NIGHT_FALLBACK[duration]
+        legacy_day = tau.normalize() - pd.Timedelta(days=1) if tau.hour < 5 else tau.normalize()
+        legacy_holiday = bool(np.asarray(holiday_mask(pd.Series([legacy_day])), dtype=bool)[0])
+        target, label, period = store.latest_plan_targets(
+            "holiday" if legacy_holiday else "weekday", legacy)
+        if target is not None:
+            ctx["fallback"] = DURATION_LABELS.get(legacy, legacy)
     # 회차는 코드(`_00_05`)가 아니라 이름(`DURATION_LABELS`)으로 말한다. 화면 문구에 코드가 비쳤다.
     ctx.update({"tau": tau.strftime("%m-%d %H:%M"), "duration": duration,
                 "duration_label": DURATION_LABELS.get(duration, duration),

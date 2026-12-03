@@ -75,6 +75,37 @@ def test_맞는_계획이_없으면_목록을_내지_않는다():
     assert ctx["plan_missing"] is True
 
 
+def test_밤_회차_계획이_없으면_옛_20_05시_계획의_목표로_물러서고_그렇다고_밝힌다(monkeypatch):
+    """2026-12-03 점검: 평일 20~24시 · 00~05시 계획이 없어 밤 내내 이 화면이 비었다. 같은 밤을 덮는 옛
+    20~05시 계획(1.26.410 전)은 있었다. 새벽(00~05시)의 옛 회차는 **전날**의 요일 구분으로 세웠다."""
+    from fastapi.testclient import TestClient
+    from project_config import DURATION_LABELS
+    from webapp import app as app_module
+
+    last = "2026-09-29 22:30"                     # 화요일 · 1시간 뒤 23:30은 평일 20~24시
+    with db.session() as conn:
+        _seed(conn, last=last)                    # 평일 10~15시 계획만 있다
+        conn.execute("INSERT INTO runs (run_label, period, duration, created_at, day_type, kind) "
+                     "VALUES ('night', '26년 03월', '_20_05', '2026-09-28 20:00:00', 'weekday', 'plan')")
+        for sid, target in (("A", 10.0), ("B", 2.0), ("C", 5.0)):
+            conn.execute("INSERT INTO rebalance_plan (run_label, duration, station_id, target_qty) "
+                         "VALUES ('night', '_20_05', ?, ?)", (sid, target))
+        conn.commit()
+    now = datetime(2026, 9, 29, 22, 35)
+    ctx = uv.context(1, now=now)
+    assert ctx["duration"] == "_20_24" and ctx["error"] is None, ctx["error"]
+    assert ctx["fallback"] == DURATION_LABELS["_20_05"] and ctx["plan_label"] == "night"
+    assert [r["station_id"] for r in ctx["drop"]] == ["A"]
+
+    original = uv.context
+    monkeypatch.setattr(app_module.upcoming_view, "context", lambda h: original(h, now=now))
+    html = TestClient(app_module.app).get("/upcoming?hours=1").text
+    assert f"{DURATION_LABELS['_20_05']} 회차 계획의 목표 재고로 봤습니다" in html, "물러선 사실을 화면이 말하지 않는다"
+
+    # 낮 회차는 물러서지 않는다(옛 회차가 덮지 않는 시간이다).
+    assert uv.NIGHT_FALLBACK.get("_10_15") is None
+
+
 def test_빈_DB와_엉뚱한_지평에서도_화면이_뜬다():
     from fastapi.testclient import TestClient
     from webapp.app import app
